@@ -57,6 +57,10 @@ make -C System/NativeRuntime/CRT check
 make -C System/SystemLibs check
 ```
 
+Клиент NetBro связывает локальные приложения через Brouk с игровой сессией по
+WebSocket. Сборка клиентского образа QEMU, права приложений и пример обмена
+описаны в [руководстве клиента](System/SystemServices/netbro-client/README.md).
+
 ## Структура репозитория
 
 ```text

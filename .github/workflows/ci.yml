@@ -44,6 +44,9 @@ jobs:
       - name: CRT
         run: make -C System/NativeRuntime/CRT check
 
+      - name: NetBro client
+        run: make -C System/SystemServices/netbro-client check
+
       - name: System Libs
         run: make -C System/SystemLibs check
 

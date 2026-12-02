@@ -9,6 +9,18 @@ ROOTFS_DIR="${SYSTEM_DIR}/rootfs"
 IMAGES_DIR="${SYSTEM_DIR}/images"
 ARCHIVE_PATH="${IMAGES_DIR}/punos-initramfs.cpio.gz"
 
+# The networked image is opt-in. Its local broker catalog and client config
+# contain application credentials, so keep its archive private.
+NETBRO_CONFIG="${PUNOS_NETBRO_CONFIG:-}"
+MSGSERV="${PUNOS_MSGSERV:-}"
+if [[ -n "${NETBRO_CONFIG}" || -n "${MSGSERV}" ]]; then
+    if [[ ! -f "${NETBRO_CONFIG}" || ! -f "${MSGSERV}" ]]; then
+        echo "Set both PUNOS_NETBRO_CONFIG and PUNOS_MSGSERV to existing files." >&2
+        exit 1
+    fi
+    ARCHIVE_PATH="${IMAGES_DIR}/punos-netbro-initramfs.cpio.gz"
+fi
+
 for command_name in cpio find grep gzip install make nm readelf sort touch; do
     if ! command -v "${command_name}" >/dev/null 2>&1; then
         echo "Required command is not installed: ${command_name}" >&2
@@ -17,6 +29,7 @@ for command_name in cpio find grep gzip install make nm readelf sort touch; do
 done
 
 make --directory "${BOOT_DIR}" all
+make --directory "${SYSTEM_DIR}/SystemServices/netbro-client" all
 
 # Self-tests run by the initserv smoke-test stub: "<built file>:<name in /punos/bin>".
 SELF_TESTS=(
@@ -57,6 +70,10 @@ verify_elf() {
     fi
 }
 
+if [[ -n "${MSGSERV}" ]]; then
+    verify_elf "${MSGSERV}"
+fi
+verify_elf "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client"
 verify_elf "${BOOT_DIR}/build/init"
 verify_elf "${BOOT_DIR}/build/initserv"
 for self_test in "${SELF_TESTS[@]}"; do
@@ -79,6 +96,7 @@ install -d -m 0755 \
     "${ROOTFS_DIR}/var/log/punos"
 install -d -m 0555 "${ROOTFS_DIR}/proc" "${ROOTFS_DIR}/sys"
 install -d -m 01777 "${ROOTFS_DIR}/tmp"
+install -m 0755 "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client" "${ROOTFS_DIR}/punos/bin/netbro-client"
 install -m 0755 "${BOOT_DIR}/build/init" "${ROOTFS_DIR}/init"
 install -m 0755 "${BOOT_DIR}/build/initserv" \
     "${ROOTFS_DIR}/punos/bin/initserv"
@@ -86,6 +104,33 @@ for self_test in "${SELF_TESTS[@]}"; do
     install -m 0755 "${SYSTEM_DIR}/${self_test%%:*}" \
         "${ROOTFS_DIR}/punos/bin/${self_test##*:}"
 done
+
+if [[ -n "${NETBRO_CONFIG}" ]]; then
+    # The generator in Brouk emits the exact environment entry on line 3.
+    python3 - "${NETBRO_CONFIG}" <<'PY_CONFIG'
+import ipaddress
+import pathlib
+import re
+import sys
+
+lines = pathlib.Path(sys.argv[1]).read_bytes().split(b'\n')
+if lines and lines[-1] == b'':
+    lines.pop()
+try:
+    if len(lines) != 3:
+        raise ValueError
+    ipaddress.IPv4Address(lines[0].decode('ascii'))
+    if not re.fullmatch(rb'[1-9][0-9]{0,4}', lines[1]) or int(lines[1]) > 65535:
+        raise ValueError
+    if not re.fullmatch(rb'PUNOS_MSG_SECRET=[0-9a-f]{64}', lines[2]):
+        raise ValueError
+except (UnicodeError, ValueError):
+    sys.exit('Invalid client config. Expected IPv4, port, and generated environment entry on three lines.')
+PY_CONFIG
+    install -m 0700 "${MSGSERV}" "${ROOTFS_DIR}/punos/bin/msgserv"
+    install -m 0600 "${NETBRO_CONFIG}" "${ROOTFS_DIR}/punos/config/netbro-client.conf"
+    install -m 0600 /dev/null "${ARCHIVE_PATH}.part"
+fi
 
 # Normalize mtimes and archive order. cpio records uid/gid as root explicitly.
 find "${ROOTFS_DIR}" -exec touch --no-dereference --date=@0 {} +

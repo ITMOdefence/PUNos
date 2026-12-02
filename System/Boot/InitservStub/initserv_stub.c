@@ -94,9 +94,77 @@ static i32 run_self_test(const char *path)
     return child > 0 && waitpid(child, &status, 0) == child && status == 0;
 }
 
+static pid_t start_service(char *const args[], char *const environment[])
+{
+    pid_t pid = fork();
+    if (pid == 0) {
+        (void)execve(args[0], args, environment);
+        print("PUNos initserv stub: exec failed for ");
+        print(args[0]);
+        print("\n");
+        exit(126);
+    }
+    return pid;
+}
+
+/* Lines contain the server IPv4 address, port and generated environment
+ * entry. The image builder validates them before packaging this file. */
+static int load_netbro_config(char *buffer, size_t capacity, char *args[],
+                              char *environment[])
+{
+    int fd = open("/punos/config/netbro-client.conf", O_RDONLY | O_CLOEXEC, 0);
+    if (fd < 0) return errno == ENOENT ? 0 : -1;
+    size_t size = 0;
+    while (size < capacity) {
+        ssize_t n = read(fd, buffer + size, capacity - size);
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0) {
+            (void)close(fd);
+            return -1;
+        }
+        if (n == 0) break;
+        size += (size_t)n;
+    }
+    (void)close(fd);
+    if (!size || size >= capacity) return -1;
+    if (buffer[size - 1] == '\n') --size;
+    buffer[size] = '\0';
+
+    char *fields[3] = {buffer, 0, 0};
+    unsigned int count = 1;
+    for (size_t i = 0; i < size; ++i) {
+        if (!buffer[i]) return -1;
+        if (buffer[i] == '\n') {
+            if (count == 3) return -1;
+            buffer[i] = '\0';
+            fields[count++] = buffer + i + 1;
+        }
+    }
+    if (count != 3 || !*fields[0] || !*fields[1] || !*fields[2]) return -1;
+    args[1] = fields[0];
+    args[2] = fields[1];
+    environment[0] = fields[2];
+    return 1;
+}
+
+static void supervise_optional(pid_t *pid, char *const args[],
+                               char *const environment[])
+{
+    i32 status;
+    if (*pid > 0 && waitpid(*pid, &status, WNOHANG) != *pid) return;
+    *pid = start_service(args, environment);
+}
+
 int main(int argc, char **argv, char **envp)
 {
     static const struct timespec delay = { .tv_sec = 60, .tv_nsec = 0 };
+    static const struct timespec network_delay = { .tv_sec = 1, .tv_nsec = 0 };
+    char config[128];
+    char *client_args[] = { (char *)"/punos/bin/netbro-client", 0, 0, 0 };
+    char *client_env[] = { 0, 0 };
+    char *msgserv_args[] = { (char *)"/punos/bin/msgserv", 0 };
+    char *empty_env[] = { 0 };
+    pid_t msgserv_pid = 0, client_pid = 0;
     size_t index;
 
     (void)argc;
@@ -110,7 +178,14 @@ int main(int argc, char **argv, char **envp)
             print(self_tests[index].failed);
         }
     }
+    int networked = load_netbro_config(config, sizeof(config), client_args, client_env);
+    if (networked > 0) print("PUNos initserv stub: starting msgserv and netbro-client\n");
+    if (networked < 0) print("PUNos initserv stub: invalid NetBro client config\n");
     for (;;) {
-        (void)nanosleep(&delay, 0);
+        if (networked > 0) {
+            supervise_optional(&msgserv_pid, msgserv_args, empty_env);
+            supervise_optional(&client_pid, client_args, client_env);
+        }
+        (void)nanosleep(networked > 0 ? &network_delay : &delay, 0);
     }
 }
