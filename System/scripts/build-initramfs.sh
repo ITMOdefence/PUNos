@@ -8,28 +8,33 @@ BOOT_DIR="${SYSTEM_DIR}/Boot"
 ROOTFS_DIR="${SYSTEM_DIR}/rootfs"
 IMAGES_DIR="${SYSTEM_DIR}/images"
 ARCHIVE_PATH="${IMAGES_DIR}/punos-initramfs.cpio.gz"
-
-# The networked image is opt-in. Its local broker catalog and client config
-# contain application credentials, so keep its archive private.
-NETBRO_CONFIG="${PUNOS_NETBRO_CONFIG:-}"
-MSGSERV="${PUNOS_MSGSERV:-}"
-if [[ -n "${NETBRO_CONFIG}" || -n "${MSGSERV}" ]]; then
-    if [[ ! -f "${NETBRO_CONFIG}" || ! -f "${MSGSERV}" ]]; then
-        echo "Set both PUNOS_NETBRO_CONFIG and PUNOS_MSGSERV to existing files." >&2
-        exit 1
-    fi
-    ARCHIVE_PATH="${IMAGES_DIR}/punos-netbro-initramfs.cpio.gz"
+REGISTRY="${PUNOS_REGISTRY:-${SYSTEM_DIR}/SystemServices/platform_registry.json}"
+IMAGE_MODE="${PUNOS_IMAGE_MODE:-production}"
+if [[ "${IMAGE_MODE}" != production && "${IMAGE_MODE}" != smoke ]]; then
+    echo "PUNOS_IMAGE_MODE must be production or smoke" >&2
+    exit 1
 fi
 
-for command_name in cpio find grep gzip install make nm readelf sort touch; do
+for command_name in cpio find grep gzip install make nm python3 readelf sort touch; do
     if ! command -v "${command_name}" >/dev/null 2>&1; then
         echo "Required command is not installed: ${command_name}" >&2
         exit 1
     fi
 done
 
-make --directory "${BOOT_DIR}" all
-make --directory "${SYSTEM_DIR}/SystemServices/netbro-client" all
+make --directory "${BOOT_DIR}" REGISTRY="${REGISTRY}" all
+
+ACTIVE_EXTRA_SERVICES="$(python3 - "${REGISTRY}" <<'PY'
+import json, sys
+with open(sys.argv[1], encoding='utf-8') as source:
+    registry = json.load(source)
+for item in registry['services']:
+    if item['service_id'] not in ('logserv', 'appserv') and item['enabled']:
+        if item['executable'] != '/punos/bin/' + item['service_id']:
+            raise SystemExit('enabled service requires /punos/bin executable')
+        print(item['service_id'])
+PY
+)"
 
 # Self-tests run by the initserv smoke-test stub: "<built file>:<name in /punos/bin>".
 SELF_TESTS=(
@@ -37,6 +42,8 @@ SELF_TESTS=(
     "SystemLibs/libcore/build/core_runtime:libcore-selftest"
     "SystemLibs/libmath/build/math_runtime:libmath-selftest"
     "SystemLibs/libmem/build/memory_runtime:libmem-selftest"
+    "SystemLibs/librandom/build/random_runtime:librandom-selftest"
+    "SystemLibs/libgraphics/build/graphics_runtime:libgraphics-selftest"
     "SystemLibs/libstr/build/string_runtime:libstr-selftest"
     "SystemLibs/libfile/build/file_runtime:libfile-selftest"
     "SystemLibs/libtime/build/time_runtime:libtime-selftest"
@@ -50,6 +57,20 @@ SELF_TESTS=(
     "SpecialLibs/loglib/build/log_runtime:log-selftest"
     "SpecialLibs/inputlib/build/input_runtime:input-selftest"
     "SpecialLibs/camlib/build/camera_runtime:camera-selftest"
+    "SpecialLibs/displaylib/build/display_runtime:display-selftest"
+    "ApplicationLayer/appframework/build/lifecycle_runtime:appfw-lifecycle-selftest"
+    "ApplicationLayer/appframework/build/create_runtime:appfw-create-selftest"
+    "ApplicationLayer/appframework/build/run_runtime:appfw-run-selftest"
+    "ApplicationLayer/appframework/build/fault_runtime:appfw-fault-selftest"
+    "ApplicationLayer/appframework/build/logserv_runtime:appfw-logserv-selftest"
+    "ApplicationLayer/appframework/build/apps_wire_runtime:appfw-wire-selftest"
+    "ApplicationLayer/appframework/build/apps_runtime:appfw-apps-selftest"
+    "SystemServices/appserv/build/service_test:appserv-selftest"
+    "SystemServices/logserv/build/queue_test:logserv-selftest"
+    "SystemServices/initserv/build/policy_test:initserv-selftest"
+    "SystemServices/displayserv/build/displayserv_runtime:displayserv-selftest"
+    "SystemServices/compositorserv/build/compositorserv_runtime:compositorserv-selftest"
+    "SystemServices/windowserv/build/windowserv_runtime:windowserv-selftest"
 )
 
 verify_elf() {
@@ -70,15 +91,22 @@ verify_elf() {
     fi
 }
 
-if [[ -n "${MSGSERV}" ]]; then
-    verify_elf "${MSGSERV}"
-fi
-verify_elf "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client"
 verify_elf "${BOOT_DIR}/build/init"
-verify_elf "${BOOT_DIR}/build/initserv"
-for self_test in "${SELF_TESTS[@]}"; do
-    verify_elf "${SYSTEM_DIR}/${self_test%%:*}"
+verify_elf "${SYSTEM_DIR}/SystemServices/initserv/build/initserv"
+verify_elf "${SYSTEM_DIR}/SystemServices/logserv/build/logserv"
+verify_elf "${SYSTEM_DIR}/SystemServices/appserv/build/appserv"
+verify_elf "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client"
+for service in ${ACTIVE_EXTRA_SERVICES}; do
+    verify_elf "${SYSTEM_DIR}/SystemServices/${service}/build/${service}"
 done
+if [[ "${IMAGE_MODE}" == smoke ]]; then
+    verify_elf "${BOOT_DIR}/build/initserv-smoke"
+    verify_elf "${BOOT_DIR}/build/init-smoke"
+    verify_elf "${BOOT_DIR}/build/services-bootcheck"
+    for self_test in "${SELF_TESTS[@]}"; do
+        verify_elf "${SYSTEM_DIR}/${self_test%%:*}"
+    done
+fi
 
 mkdir -p "${ROOTFS_DIR}" "${IMAGES_DIR}"
 find "${ROOTFS_DIR}" -mindepth 1 -delete
@@ -96,40 +124,25 @@ install -d -m 0755 \
     "${ROOTFS_DIR}/var/log/punos"
 install -d -m 0555 "${ROOTFS_DIR}/proc" "${ROOTFS_DIR}/sys"
 install -d -m 01777 "${ROOTFS_DIR}/tmp"
-install -m 0755 "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client" "${ROOTFS_DIR}/punos/bin/netbro-client"
 install -m 0755 "${BOOT_DIR}/build/init" "${ROOTFS_DIR}/init"
-install -m 0755 "${BOOT_DIR}/build/initserv" \
-    "${ROOTFS_DIR}/punos/bin/initserv"
-for self_test in "${SELF_TESTS[@]}"; do
-    install -m 0755 "${SYSTEM_DIR}/${self_test%%:*}" \
-        "${ROOTFS_DIR}/punos/bin/${self_test##*:}"
+install -m 0755 "${SYSTEM_DIR}/SystemServices/initserv/build/initserv" "${ROOTFS_DIR}/punos/bin/initserv"
+install -m 0755 "${SYSTEM_DIR}/SystemServices/logserv/build/logserv" "${ROOTFS_DIR}/punos/bin/logserv"
+install -m 0755 "${SYSTEM_DIR}/SystemServices/appserv/build/appserv" \
+    "${ROOTFS_DIR}/punos/bin/appserv"
+install -m 0755 "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client" \
+    "${ROOTFS_DIR}/punos/bin/netbro-client"
+for service in ${ACTIVE_EXTRA_SERVICES}; do
+    install -m 0755 "${SYSTEM_DIR}/SystemServices/${service}/build/${service}" \
+        "${ROOTFS_DIR}/punos/bin/${service}"
 done
-
-if [[ -n "${NETBRO_CONFIG}" ]]; then
-    # The generator in Brouk emits the exact environment entry on line 3.
-    python3 - "${NETBRO_CONFIG}" <<'PY_CONFIG'
-import ipaddress
-import pathlib
-import re
-import sys
-
-lines = pathlib.Path(sys.argv[1]).read_bytes().split(b'\n')
-if lines and lines[-1] == b'':
-    lines.pop()
-try:
-    if len(lines) != 3:
-        raise ValueError
-    ipaddress.IPv4Address(lines[0].decode('ascii'))
-    if not re.fullmatch(rb'[1-9][0-9]{0,4}', lines[1]) or int(lines[1]) > 65535:
-        raise ValueError
-    if not re.fullmatch(rb'PUNOS_MSG_SECRET=[0-9a-f]{64}', lines[2]):
-        raise ValueError
-except (UnicodeError, ValueError):
-    sys.exit('Invalid client config. Expected IPv4, port, and generated environment entry on three lines.')
-PY_CONFIG
-    install -m 0700 "${MSGSERV}" "${ROOTFS_DIR}/punos/bin/msgserv"
-    install -m 0600 "${NETBRO_CONFIG}" "${ROOTFS_DIR}/punos/config/netbro-client.conf"
-    install -m 0600 /dev/null "${ARCHIVE_PATH}.part"
+if [[ "${IMAGE_MODE}" == smoke ]]; then
+    install -m 0755 "${BOOT_DIR}/build/initserv-smoke" "${ROOTFS_DIR}/punos/bin/initserv-smoke"
+    install -m 0755 "${BOOT_DIR}/build/init-smoke" "${ROOTFS_DIR}/init-smoke"
+    install -m 0755 "${BOOT_DIR}/build/services-bootcheck" "${ROOTFS_DIR}/punos/bin/services-bootcheck"
+    for self_test in "${SELF_TESTS[@]}"; do
+        install -m 0755 "${SYSTEM_DIR}/${self_test%%:*}" \
+            "${ROOTFS_DIR}/punos/bin/${self_test##*:}"
+    done
 fi
 
 # Normalize mtimes and archive order. cpio records uid/gid as root explicitly.

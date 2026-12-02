@@ -56,6 +56,19 @@ jobs:
       - name: Special Lib regression mutation checks
         run: python3 System/SpecialLibs/testing/check_mutations.py
 
+      - name: System Services and device integration
+        run: make -C System/SystemServices check
+
+      - name: Application Layer
+        run: make -C System/ApplicationLayer check
+
+      # appframework against the real logserv and appserv, in separate processes.
+      - name: appframework with real logserv and appserv
+        run: make -C System/ApplicationLayer/appframework check-system
+
+      - name: Application Layer regression mutation checks
+        run: python3 System/ApplicationLayer/appframework/tests/check_mutations.py
+
       # Races in thread and signal code do not show up on every run.
       - name: Repeat thread, sync and signal tests
         run: |
@@ -84,6 +97,18 @@ jobs:
               done
           done
 
+      # Fake peers, timers and sockets: a leftover socket or a lost wakeup shows
+      # up only on some runs.
+      - name: Repeat Application Layer tests
+        run: |
+          for test in lifecycle_runtime create_runtime run_runtime fault_runtime \
+                      logserv_runtime apps_wire_runtime apps_runtime; do
+              for run in $(seq 30); do
+                  "System/ApplicationLayer/appframework/build/${test}" > /dev/null \
+                      || { echo "${test} failed on run ${run}"; exit 1; }
+              done
+          done
+
   initramfs:
     name: Reproducible initramfs
     runs-on: ubuntu-latest
@@ -93,7 +118,7 @@ jobs:
       - name: Install toolchain
         run: |
           apt-get update
-          apt-get install -y --no-install-recommends build-essential cpio
+          apt-get install -y --no-install-recommends build-essential cpio python3
 
       - uses: actions/checkout@v4
 
@@ -106,11 +131,29 @@ jobs:
           echo "${first}"
           echo "${second}"
           test "${first}" = "${second}"
+          gzip -dc System/images/punos-initramfs.cpio.gz | cpio -t \
+            | tee System/images/production-files.txt
+          ! grep -E 'selftest|init-smoke|bootcheck|camserv|IOserv' \
+            System/images/production-files.txt
+
+      - name: Check explicit device registry image
+        run: python3 System/SystemServices/tests/check_device_image.py
 
       - uses: actions/upload-artifact@v4
         with:
           name: initramfs
           path: System/images/punos-initramfs.cpio.gz
+          if-no-files-found: error
+
+      - name: Build smoke image
+        run: |
+          PUNOS_IMAGE_MODE=smoke ./System/scripts/build-initramfs.sh
+          mv System/images/punos-initramfs.cpio.gz System/images/punos-smoke.cpio.gz
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: initramfs-smoke
+          path: System/images/punos-smoke.cpio.gz
           if-no-files-found: error
 
   kernel:
@@ -172,8 +215,11 @@ jobs:
 
       - uses: actions/download-artifact@v4
         with:
-          name: initramfs
+          name: initramfs-smoke
           path: System/images
+
+      - name: Select smoke archive
+        run: mv System/images/punos-smoke.cpio.gz System/images/punos-initramfs.cpio.gz
 
       - name: Boot and check self-tests
         run: ./System/scripts/check-qemu-boot.sh

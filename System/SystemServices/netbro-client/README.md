@@ -19,7 +19,7 @@ Brouk socket path (default `/run/punos/msgserv.sock`). The server endpoint is
 [NetBro's server branch](https://github.com/ITMOdefence/NetBro/tree/cfe6e018d28387d5048ba9ffc0401544a5f84c31/src).
 For a server on the QEMU host, use `10.0.2.2` in the guest.
 
-## Configure Brouk and build a client image
+## Configure Brouk
 
 Build [Brouk](https://github.com/ITMOdefence/brouk/tree/bbd12921e29530b33b71d8335452588a84838d69)
 against its own pinned PUNos checkout (`make vendor`). In its
@@ -47,28 +47,12 @@ application in `build/generated/environment.json`. The bridge binds to
 Brouk as `netbro-client`. The game binds with its own credential.
 The session invite is issued by NetBro and travels in the game's `join` command.
 
-After building the PUNos kernel, run these commands from the PUNos root on the build host.
-
-```sh
-BROUK=/absolute/path/to/brouk
-config=$(mktemp)
-python3 - "$BROUK/build/generated/environment.json" > "$config" <<'PY'
-import json, sys
-with open(sys.argv[1]) as source:
-    credential = json.load(source)["netbro-client"]
-print("10.0.2.2", 8080, credential, sep="\n")
-PY
-PUNOS_MSGSERV="$BROUK/build/msgserv" PUNOS_NETBRO_CONFIG="$config" \
-    ./System/scripts/build-initramfs.sh
-rm "$config"
-./System/scripts/run-qemu-initramfs.sh --netbro
-```
-
-This produces `System/images/punos-netbro-initramfs.cpio.gz`. The guest starts
-Brouk and the client with DHCP on the QEMU user network. The regular image
-also includes the client executable at `/punos/bin/netbro-client`. The game
-application supplies the first join. The two-client test below provides an
-example application for use on the Linux host.
+Building the PUNos initramfs includes the static client at
+`/punos/bin/netbro-client`. It needs a running `msgserv`, an application
+credential in `PUNOS_MSG_SECRET`, and an IPv4 connection to NetBro. Launch and
+credential delivery should be configured with the production service and
+application registry when Brouk is integrated into PUNos. The current Brouk
+checkout is sufficient for the Linux integration test below.
 
 ## Exchange commands and updates
 
