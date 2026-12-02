@@ -69,3 +69,10 @@ make -C System/SystemServices/msgserv runtime-test
 в `upstream.json`. Затем обновляем `commit` в `upstream.json` и прогоняем
 `make check`. Правки в этом каталоге, не сделанные в `brouk`, должны попасть и
 туда: снапшот не расходится с источником.
+
+## NetBro
+
+Профиль `config/netbro.json` задаёт обратные права для `netbro-app` и
+`netbro-client`. Инструкции: [docs/netbro.md](docs/netbro.md).
+`make check-netbro` проверяет команды и обновления двумя настоящими
+процессами на appframework; проверка входит в `make check`.

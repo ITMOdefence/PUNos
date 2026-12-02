@@ -1,6 +1,6 @@
 {
   "repository": "https://github.com/ITMOdefence/brouk",
-  "commit": "8628eebfc686fecb2f38a180d63cce24522e3241",
+  "commit": "200c9c314278ac2926c9a6a30caa2fb37773d51f",
   "excluded": [
     "vendor",
     ".github",
