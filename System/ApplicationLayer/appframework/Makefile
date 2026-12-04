@@ -1,5 +1,5 @@
 LIBRARY_NAME := appframework
-RUNTIME_TESTS := lifecycle_runtime create_runtime run_runtime fault_runtime logserv_runtime apps_wire_runtime apps_runtime
+RUNTIME_TESTS := lifecycle_runtime create_runtime run_runtime fault_runtime logserv_runtime apps_wire_runtime apps_runtime messaging_runtime
 DEPENDENCIES := libcore libmem libstr libtime libeventloop
 SPECIAL_DEPENDENCIES := ipclib
 # Linked into the tests only: threads for the owner-thread checks.
@@ -24,4 +24,6 @@ check-system: $(LIBRARY)
 	    $(MAKE) -C $(SYSTEM_LIBS_DIR)/$$lib all; done
 	$(MAKE) -C $(SPECIAL_LIBS_DIR)/loglib all
 	python3 tests/system/host_integration.py --punos $(abspath $(SYSTEM_DIR)/..) \
+	    --library $(abspath $(LIBRARY))
+	python3 tests/system/messaging_integration.py --punos $(abspath $(SYSTEM_DIR)/..) \
 	    --library $(abspath $(LIBRARY))
