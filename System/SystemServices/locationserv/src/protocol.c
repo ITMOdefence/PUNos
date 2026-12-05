@@ -30,6 +30,27 @@ ErrorCode loc_request_error(
         return request->payload.size == 0
             ? CORE_OK : CORE_INVALID_ARGUMENT;
 
+    case LOC_GET_DIRECTION:
+        *out_result_type = LOC_GET_DIRECTION_RESULT;
+        return request->payload.size == 0
+            ? CORE_OK : CORE_INVALID_ARGUMENT;
+
+    case LOC_SUBSCRIBE_DIRECTION:
+        *out_result_type = LOC_SUBSCRIBE_DIRECTION_RESULT;
+
+        if (request->payload.size != 2 ||
+            request->payload.data == NULL)
+            return CORE_INVALID_ARGUMENT;
+
+        return wire_read(request->payload.data, 2)
+            == LOC_PROTOCOL_VERSION
+            ? CORE_OK : CORE_UNSUPPORTED;
+
+    case LOC_UNSUBSCRIBE_DIRECTION:
+        *out_result_type = LOC_UNSUBSCRIBE_DIRECTION_RESULT;
+        return request->payload.size == 0
+            ? CORE_OK : CORE_INVALID_ARGUMENT;
+
     default:
         *out_result_type = LOC_ERROR;
         return CORE_INVALID_ARGUMENT;
@@ -80,4 +101,54 @@ void loc_encode_result(
     }
 
     loc_encode_fix(out + 4, state, timestamp_ms, fix);
+}
+
+void loc_encode_direction(
+    u8 out[LOC_DIRECTION_SIZE],
+    u8 state,
+    u64 timestamp_ms,
+    const DirectionFix *direction)
+{
+    for (usize i = 0; i < LOC_DIRECTION_SIZE; ++i)
+        out[i] = 0;
+
+    if (state == LOC_STATE_VALID &&
+        (direction == NULL || !direction->valid))
+        state = LOC_STATE_NO_FIX;
+
+    out[0] = state;
+
+    if (state != LOC_STATE_VALID)
+        return;
+
+    wire_write(out + 1, 8, timestamp_ms);
+    wire_write(out + 9, 4, (u32)direction->magnetic_x);
+    wire_write(out + 13, 4, (u32)direction->magnetic_y);
+    wire_write(out + 17, 4, (u32)direction->magnetic_z);
+    wire_write(out + 21, 4, direction->heading_cdeg);
+}
+
+void loc_encode_direction_result(
+    u8 out[LOC_DIRECTION_RESULT_SIZE],
+    ErrorCode error,
+    u8 state,
+    u64 timestamp_ms,
+    const DirectionFix *direction)
+{
+    wire_write(out, 4, error);
+
+    if (error != CORE_OK) {
+        loc_encode_direction(
+            out + 4,
+            LOC_STATE_DISCONNECTED,
+            0,
+            NULL);
+        return;
+    }
+
+    loc_encode_direction(
+        out + 4,
+        state,
+        timestamp_ms,
+        direction);
 }

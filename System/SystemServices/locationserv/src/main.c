@@ -1,5 +1,6 @@
 #include <locationserv/protocol.h>
 #include <special/gps.h>
+#include <special/direction.h>
 #include <special/ipc.h>
 #include <sys/eventloop.h>
 #include <sys/memory.h>
@@ -16,6 +17,7 @@
 
 #define LOC_GPS_PORT 9000u
 #define LOC_FIX_TIMEOUT_MS 3000u
+#define LOC_DIRECTION_TIMEOUT_MS 3000u
 #define LOC_TIMER_INTERVAL_MS 250u
 #define LOC_MAX_CLIENTS 32u
 
@@ -25,6 +27,7 @@ typedef struct Client {
     IpcConnectionHandle connection;
     EventSourceId source;
     bool subscribed;
+    bool direction_subscribed;
     bool buffered;
 } Client;
 
@@ -39,6 +42,9 @@ typedef struct LocationService {
 
     GpsReceiver gps;
     GpsFix fix;
+
+    DirectionFix direction;
+    MonotonicTime direction_timestamp_ms;
 
     MonotonicTime timestamp_ms;
     u8 state;
@@ -187,7 +193,13 @@ static void broadcast(
         Client *client = *link;
         ErrorCode error = CORE_OK;
 
-        if (client->subscribed) {
+        bool direction_message =
+            type == LOC_DIRECTION_UPDATE ||
+            type == LOC_DIRECTION_LOST;
+
+        if (direction_message
+                ? client->direction_subscribed
+                : client->subscribed) {
             error = queue(client, type, bytes, size);
 
             if (error == CORE_OK)
@@ -207,6 +219,47 @@ static void broadcast(
     }
 }
 
+static u8 direction_state(
+    const LocationService *service)
+{
+    if (service->gps.client_fd < 0)
+        return LOC_STATE_DISCONNECTED;
+
+    return service->direction.valid
+        ? LOC_STATE_VALID
+        : LOC_STATE_NO_FIX;
+}
+
+static void publish_direction(
+    LocationService *service,
+    u32 type)
+{
+    u8 bytes[LOC_DIRECTION_SIZE];
+
+    loc_encode_direction(
+        bytes,
+        direction_state(service),
+        service->direction_timestamp_ms,
+        &service->direction);
+
+    broadcast(service, type, bytes, sizeof(bytes));
+}
+
+static void invalidate_direction(
+    LocationService *service)
+{
+    bool was_valid = service->direction.valid;
+
+    service->direction = (DirectionFix){0};
+    service->direction_timestamp_ms = 0;
+
+    publish_direction(
+        service,
+        was_valid
+            ? LOC_DIRECTION_LOST
+            : LOC_DIRECTION_UPDATE);
+}
+
 static ErrorCode request(
     LocationService *service,
     Client *client,
@@ -217,7 +270,10 @@ static ErrorCode request(
     ErrorCode error = loc_request_error(
         message, &result_type);
 
-    u8 bytes[LOC_FIX_RESULT_SIZE];
+    u8 bytes[
+        LOC_FIX_RESULT_SIZE > LOC_DIRECTION_RESULT_SIZE
+            ? LOC_FIX_RESULT_SIZE
+            : LOC_DIRECTION_RESULT_SIZE];
     usize size = 4;
 
     if (error == CORE_OK &&
@@ -230,7 +286,27 @@ static ErrorCode request(
         !client->subscribed)
         error = CORE_INVALID_STATE;
 
-    if (result_type == LOC_GET_FIX_RESULT) {
+    if (error == CORE_OK &&
+        message->type == LOC_SUBSCRIBE_DIRECTION &&
+        client->direction_subscribed)
+        error = CORE_INVALID_STATE;
+
+    if (error == CORE_OK &&
+        message->type == LOC_UNSUBSCRIBE_DIRECTION &&
+        !client->direction_subscribed)
+        error = CORE_INVALID_STATE;
+
+    if (result_type == LOC_GET_DIRECTION_RESULT) {
+        loc_encode_direction_result(
+            bytes,
+            error,
+            direction_state(service),
+            service->direction_timestamp_ms,
+            &service->direction);
+
+        size = LOC_DIRECTION_RESULT_SIZE;
+
+    } else if (result_type == LOC_GET_FIX_RESULT) {
         loc_encode_result(
             bytes,
             error,
@@ -270,6 +346,25 @@ static ErrorCode request(
 
     } else if (message->type == LOC_UNSUBSCRIBE) {
         client->subscribed = false;
+
+    } else if (message->type == LOC_SUBSCRIBE_DIRECTION) {
+        loc_encode_direction(
+            bytes,
+            direction_state(service),
+            service->direction_timestamp_ms,
+            &service->direction);
+
+        sent = queue(
+            client,
+            LOC_DIRECTION_UPDATE,
+            bytes,
+            LOC_DIRECTION_SIZE);
+
+        if (sent == CORE_OK)
+            client->direction_subscribed = true;
+
+    } else if (message->type == LOC_UNSUBSCRIBE_DIRECTION) {
+        client->direction_subscribed = false;
     }
 
     return sent;
@@ -378,6 +473,8 @@ static void disconnect_gps(
 
     (void)gps_receiver_disconnect(&service->gps);
 
+    invalidate_direction(service);
+
     invalidate_fix(
         service, LOC_STATE_DISCONNECTED);
 
@@ -431,6 +528,7 @@ static ErrorCode accept_gps(
     service->gps_listener = 0;
 
     invalidate_fix(service, LOC_STATE_NO_FIX);
+    publish_direction(service, LOC_DIRECTION_UPDATE);
 
     (void)service_logger_record(
         &service->logger,
@@ -443,13 +541,13 @@ static ErrorCode accept_gps(
 static void read_gps(LocationService *service)
 {
     for (usize i = 0; i < 64 && !stopping; ++i) {
-        GpsFix fix = {0};
-        GpsReadStatus status;
+        char sentence[GPS_NMEA_MAX_LENGTH];
+        usize length = 0;
 
-        ErrorCode error = gps_receiver_read(
+        ErrorCode error = gps_receiver_read_sentence(
             &service->gps,
-            &status,
-            &fix);
+            sentence,
+            &length);
 
         if (error == CORE_WOULD_BLOCK ||
             error == CORE_INTERRUPTED)
@@ -457,6 +555,53 @@ static void read_gps(LocationService *service)
 
         if (error != CORE_OK) {
             disconnect_gps(service);
+            return;
+        }
+
+        DirectionFix direction = {0};
+        DirectionReadStatus direction_status;
+
+        error = direction_parse_nmea(
+            sentence,
+            length,
+            &direction_status,
+            &direction);
+
+        if (error != CORE_OK) {
+            service->failed = true;
+            return;
+        }
+
+        if (direction_status == DIRECTION_READ_STATUS_READY) {
+            MonotonicTime now;
+
+            error = time_monotonic_now(&now);
+
+            if (error != CORE_OK) {
+                service->failed = true;
+                return;
+            }
+
+            service->direction = direction;
+            service->direction_timestamp_ms = now;
+
+            publish_direction(
+                service, LOC_DIRECTION_UPDATE);
+
+            continue;
+        }
+
+        GpsFix fix = {0};
+        GpsReadStatus status;
+
+        error = gps_parse_nmea(
+            sentence,
+            length,
+            &status,
+            &fix);
+
+        if (error != CORE_OK) {
+            service->failed = true;
             return;
         }
 
@@ -483,6 +628,33 @@ static void read_gps(LocationService *service)
         service->state = LOC_STATE_VALID;
 
         publish_state(service, LOC_UPDATE);
+    }
+}
+
+static void check_direction_timeout(
+    LocationService *service)
+{
+    if (!service->direction.valid)
+        return;
+
+    MonotonicTime now;
+
+    ErrorCode error = time_monotonic_now(&now);
+
+    if (error != CORE_OK) {
+        service->failed = true;
+        return;
+    }
+
+    if (now - service->direction_timestamp_ms >=
+        LOC_DIRECTION_TIMEOUT_MS) {
+
+        invalidate_direction(service);
+
+        (void)service_logger_record(
+            &service->logger,
+            "Direction measurement expired",
+            CORE_TIMEOUT);
     }
 }
 
@@ -675,6 +847,7 @@ int main(int argc, char **argv, char **envp)
         }
 
         check_fix_timeout(&service);
+        check_direction_timeout(&service);
 
         for (usize i = 0;
              i < count && !stopping &&
@@ -704,6 +877,7 @@ int main(int argc, char **argv, char **envp)
             } else if (source == service.timer) {
 
                 check_fix_timeout(&service);
+                check_direction_timeout(&service);
 
             } else if (source ==
                        service.logger.source) {

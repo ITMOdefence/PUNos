@@ -53,6 +53,13 @@ ErrorCode gps_receiver_accept(
     GpsReceiver *receiver
 );
 
+/* out_sentence must hold GPS_NMEA_MAX_LENGTH bytes. */
+ErrorCode gps_receiver_read_sentence(
+    GpsReceiver *receiver,
+    char *out_sentence,
+    usize *out_length
+);
+
 ErrorCode gps_receiver_read(
     GpsReceiver *receiver,
     GpsReadStatus *out_status,

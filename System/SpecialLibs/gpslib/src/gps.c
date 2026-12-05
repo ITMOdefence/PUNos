@@ -105,15 +105,17 @@ ErrorCode gps_receiver_accept(GpsReceiver *receiver)
     return CORE_OK;
 }
 
-ErrorCode gps_receiver_read(
+ErrorCode gps_receiver_read_sentence(
     GpsReceiver *receiver,
-    GpsReadStatus *out_status,
-    GpsFix *out_fix)
+    char *out_sentence,
+    usize *out_length)
 {
     if (receiver == NULL ||
-        out_status == NULL ||
-        out_fix == NULL)
+        out_sentence == NULL ||
+        out_length == NULL)
         return CORE_INVALID_ARGUMENT;
+
+    *out_length = 0;
 
     if (receiver->client_fd < 0)
         return CORE_INVALID_STATE;
@@ -163,19 +165,42 @@ ErrorCode gps_receiver_read(
         receiver->buffer[receiver->length++] = byte;
 
         if (byte == '\n') {
-            ErrorCode result = gps_parse_nmea(
-                receiver->buffer,
-                receiver->length,
-                out_status,
-                out_fix
-            );
+            for (usize j = 0; j < receiver->length; j++)
+                out_sentence[j] = receiver->buffer[j];
+
+            *out_length = receiver->length;
 
             reset_buffer(receiver);
-            return result;
+            return CORE_OK;
         }
     }
 
     return CORE_WOULD_BLOCK;
+}
+
+ErrorCode gps_receiver_read(
+    GpsReceiver *receiver,
+    GpsReadStatus *out_status,
+    GpsFix *out_fix)
+{
+    if (receiver == NULL ||
+        out_status == NULL ||
+        out_fix == NULL)
+        return CORE_INVALID_ARGUMENT;
+
+    char sentence[GPS_NMEA_MAX_LENGTH];
+    usize length = 0;
+
+    ErrorCode error = gps_receiver_read_sentence(
+        receiver, sentence, &length
+    );
+
+    if (error != CORE_OK)
+        return error;
+
+    return gps_parse_nmea(
+        sentence, length, out_status, out_fix
+    );
 }
 
 ErrorCode gps_receiver_close(GpsReceiver *receiver)

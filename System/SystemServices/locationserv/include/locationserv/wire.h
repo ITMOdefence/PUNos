@@ -13,6 +13,18 @@
 #define LOC_FIX_LOST           8u
 #define LOC_ERROR              9u
 
+#define LOC_GET_DIRECTION                10u
+#define LOC_GET_DIRECTION_RESULT         11u
+#define LOC_SUBSCRIBE_DIRECTION          12u
+#define LOC_SUBSCRIBE_DIRECTION_RESULT   13u
+#define LOC_UNSUBSCRIBE_DIRECTION        14u
+#define LOC_UNSUBSCRIBE_DIRECTION_RESULT 15u
+#define LOC_DIRECTION_UPDATE             16u
+#define LOC_DIRECTION_LOST               17u
+
+#define LOC_DIRECTION_SIZE               25u
+#define LOC_DIRECTION_RESULT_SIZE        29u
+
 #define LOC_PROTOCOL_VERSION   1u
 
 #define LOC_STATE_DISCONNECTED 0u

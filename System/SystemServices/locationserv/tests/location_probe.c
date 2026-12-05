@@ -87,6 +87,52 @@ static void print_snapshot(
     print("\n");
 }
 
+static void print_direction(
+    const u8 *bytes,
+    usize size)
+{
+    if (size != LOC_DIRECTION_SIZE) {
+        print("[DIR] Invalid snapshot size\n");
+        return;
+    }
+
+    if (bytes[0] == LOC_STATE_DISCONNECTED) {
+        print("[DIR] DISCONNECTED\n");
+        return;
+    }
+
+    if (bytes[0] == LOC_STATE_NO_FIX) {
+        print("[DIR] NO_DATA\n");
+        return;
+    }
+
+    if (bytes[0] != LOC_STATE_VALID) {
+        print("[DIR] Unknown state\n");
+        return;
+    }
+
+    print("[DIR] VALID x=");
+    print_number((i32)read_le(bytes + 9, 4));
+
+    print(" y=");
+    print_number((i32)read_le(bytes + 13, 4));
+
+    print(" z=");
+    print_number((i32)read_le(bytes + 17, 4));
+
+    u32 heading = (u32)read_le(bytes + 21, 4);
+
+    print(" heading=");
+    print_number(heading / 100);
+    print(".");
+
+    if (heading % 100 < 10)
+        print("0");
+
+    print_number(heading % 100);
+    print(" deg\n");
+}
+
 static void handle_message(const IpcMessage *message)
 {
     const u8 *bytes = message->payload.data;
@@ -125,6 +171,40 @@ static void handle_message(const IpcMessage *message)
     case LOC_FIX_LOST:
         print("[LOC] FIX_LOST\n");
         print_snapshot(bytes, size);
+        break;
+
+    case LOC_GET_DIRECTION_RESULT:
+        print("[DIR] GET_DIRECTION_RESULT\n");
+
+        if (size != LOC_DIRECTION_RESULT_SIZE) {
+            print("[DIR] Invalid result size\n");
+            break;
+        }
+
+        if (read_le(bytes, 4) != CORE_OK) {
+            print("[DIR] GET_DIRECTION failed\n");
+            break;
+        }
+
+        print_direction(bytes + 4, size - 4);
+        break;
+
+    case LOC_SUBSCRIBE_DIRECTION_RESULT:
+        if (size == 4 &&
+            read_le(bytes, 4) == CORE_OK)
+            print("[DIR] Subscribed successfully\n");
+        else
+            print("[DIR] Subscription failed\n");
+
+        break;
+
+    case LOC_DIRECTION_UPDATE:
+        print_direction(bytes, size);
+        break;
+
+    case LOC_DIRECTION_LOST:
+        print("[DIR] DIRECTION_LOST\n");
+        print_direction(bytes, size);
         break;
 
     default:
@@ -247,10 +327,22 @@ int main(int argc, char **argv, char **envp)
                     LOC_SUBSCRIBE, {version, 2}
                 };
 
+                IpcMessage get_direction = {
+                    LOC_GET_DIRECTION, {NULL, 0}
+                };
+
+                IpcMessage subscribe_direction = {
+                    LOC_SUBSCRIBE_DIRECTION, {version, 2}
+                };
+
                 if (ipc_connection_send(
                         connection, &get_fix) != CORE_OK ||
                     ipc_connection_send(
-                        connection, &subscribe) != CORE_OK)
+                        connection, &subscribe) != CORE_OK ||
+                    ipc_connection_send(
+                        connection, &get_direction) != CORE_OK ||
+                    ipc_connection_send(
+                        connection, &subscribe_direction) != CORE_OK)
                     break;
 
                 sent = true;

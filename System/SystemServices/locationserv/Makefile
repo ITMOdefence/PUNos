@@ -5,6 +5,19 @@ EXTRA_OBJECTS := build/logger.o
 
 include ../service.mk
 
+DIRECTION_DIR := $(ROOT)/System/SpecialLibs/directionlib
+
+CPPFLAGS += -I$(DIRECTION_DIR)/include
+ARCHIVES += $(DIRECTION_DIR)/build/libpunos_special_direction.a
+
+.PHONY: direction_dependency
+
+dependencies: direction_dependency
+
+direction_dependency:
+	$(MAKE) -C $(DIRECTION_DIR) all
+
+
 build/logger.o: ../common/logger.c ../common/logger.h ../common/wire.h | build
 	$(CC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
