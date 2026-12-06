@@ -98,6 +98,7 @@ verify_elf "${BOOT_DIR}/build/init"
 verify_elf "${SYSTEM_DIR}/SystemServices/initserv/build/initserv"
 verify_elf "${SYSTEM_DIR}/SystemServices/logserv/build/logserv"
 verify_elf "${SYSTEM_DIR}/SystemServices/appserv/build/appserv"
+verify_elf "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client"
 for service in ${ACTIVE_EXTRA_SERVICES}; do
     verify_elf "${SYSTEM_DIR}/SystemServices/${service}/build/${service}"
 done
@@ -131,6 +132,8 @@ install -m 0755 "${SYSTEM_DIR}/SystemServices/initserv/build/initserv" "${ROOTFS
 install -m 0755 "${SYSTEM_DIR}/SystemServices/logserv/build/logserv" "${ROOTFS_DIR}/punos/bin/logserv"
 install -m 0755 "${SYSTEM_DIR}/SystemServices/appserv/build/appserv" \
     "${ROOTFS_DIR}/punos/bin/appserv"
+install -m 0755 "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client" \
+    "${ROOTFS_DIR}/punos/bin/netbro-client"
 for service in ${ACTIVE_EXTRA_SERVICES}; do
     install -m 0755 "${SYSTEM_DIR}/SystemServices/${service}/build/${service}" \
         "${ROOTFS_DIR}/punos/bin/${service}"

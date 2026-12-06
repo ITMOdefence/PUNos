@@ -20,6 +20,8 @@ compositorserv:
 	$(MAKE) -C compositorserv all
 windowserv:
 	$(MAKE) -C windowserv all
+netbro-client:
+	$(MAKE) -C netbro-client all
 
 runtime-test:
 	$(MAKE) -C appserv $(APPSERV_ARGS) build/service_test
@@ -44,6 +46,7 @@ clean:
 	$(MAKE) -C displayserv clean
 	$(MAKE) -C compositorserv clean
 	$(MAKE) -C windowserv clean
+	$(MAKE) -C netbro-client clean
 
 logserv:
 	$(MAKE) -C logserv PUNOS_DIR=$(PUNOS_ROOT) all

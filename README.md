@@ -61,6 +61,10 @@ make -C System/SystemLibs check
 make -C System/SystemServices check
 ```
 
+Клиент NetBro связывает локальные приложения через Brouk с игровой сессией по
+WebSocket. Сборка клиента, права приложений и пример обмена
+описаны в [руководстве клиента](System/SystemServices/netbro-client/README.md).
+
 ## Структура репозитория
 
 ```text
