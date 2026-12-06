@@ -3,8 +3,8 @@ PUNOS_ROOT := $(abspath ../..)
 REGISTRY ?= $(PUNOS_ROOT)/System/SystemServices/platform_registry.json
 APPSERV_ARGS := PUNOS_DIR=$(PUNOS_ROOT) REGISTRY=$(REGISTRY) METADATA=../applications.json
 
-.PHONY: all appserv msgserv camserv IOserv displayserv compositorserv windowserv runtime-test check clean
-all: appserv msgserv camserv IOserv displayserv compositorserv windowserv
+.PHONY: all appserv msgserv camserv IOserv displayserv compositorserv windowserv netbro-client runtime-test check clean
+all: appserv msgserv camserv IOserv displayserv compositorserv windowserv netbro-client
 
 appserv:
 	$(MAKE) -C appserv $(APPSERV_ARGS) all
