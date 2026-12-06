@@ -1,0 +1,16 @@
+{
+  "applications": {
+    "netbro-app": {
+      "publish_topics": ["netbro.commands"],
+      "subscribe_topics": ["netbro.updates"],
+      "serve_methods": [],
+      "call_targets": []
+    },
+    "netbro-client": {
+      "publish_topics": ["netbro.updates"],
+      "subscribe_topics": ["netbro.commands"],
+      "serve_methods": [],
+      "call_targets": []
+    }
+  }
+}
