@@ -23,12 +23,32 @@ static bool flag_is_set(volatile u32 *flag)
     return __atomic_load_n(flag, __ATOMIC_ACQUIRE) != 0;
 }
 
-/* Sets the quit flag and wakes the loop. Async-signal-safe: one atomic store
- * and one write() to an eventfd; errno is the caller's to preserve. */
+enum { APP_COMMITTING = 1u, APP_QUIT = 2u };
+
 static ErrorCode request_quit(AppHandle app)
 {
-    __atomic_store_n(&app->quit_requested, 1, __ATOMIC_RELEASE);
-    return eventloop_wake(app->loop);
+    i32 saved_errno = errno;
+    ErrorCode code = CORE_OK;
+    u32 state = __atomic_load_n(&app->quit_state, __ATOMIC_ACQUIRE);
+
+    if ((state & APP_COMMITTING) && gettid() == app->owner_tid) {
+        errno = saved_errno;
+        return CORE_INVALID_STATE;
+    }
+    /* Mark quit immediately to prevent another publication from starting.
+     * When a publication owns the gate, its last action makes quit visible. */
+    state = __atomic_fetch_or(&app->quit_state, APP_QUIT, __ATOMIC_ACQ_REL) | APP_QUIT;
+    while (state & APP_COMMITTING) {
+        if (futex(&app->quit_state, FUTEX_WAIT_PRIVATE, state, NULL, NULL, 0) < 0 &&
+            errno != EINTR && errno != EAGAIN) {
+            code = core_error_from_errno(errno);
+            break;
+        }
+        state = __atomic_load_n(&app->quit_state, __ATOMIC_ACQUIRE);
+    }
+    if (code == CORE_OK) code = eventloop_wake(app->loop);
+    errno = saved_errno;
+    return code;
 }
 
 /* The handler's view of the handle: returns it (or NULL) and keeps it alive
@@ -90,8 +110,8 @@ ErrorCode libappframework_internal_runtime_detach(AppHandle app)
     }
     __atomic_store_n(&active_app, NULL, __ATOMIC_SEQ_CST);
     /* A handler that started before the store may still be using the handle
-     * (it runs in another thread, or was interrupted there). It only stores a
-     * flag and writes to an eventfd, so this wait is short. */
+     * (it runs in another thread, or was interrupted there). No publication
+     * can still be active while the owner destroys the handle. */
     while (__atomic_load_n(&handlers_running, __ATOMIC_SEQ_CST) != 0) {
         DurationMs remaining = 0;
 
@@ -102,7 +122,7 @@ ErrorCode libappframework_internal_runtime_detach(AppHandle app)
 
 bool libappframework_internal_quit_requested(AppHandle app)
 {
-    return flag_is_set(&app->quit_requested);
+    return __atomic_load_n(&app->quit_state, __ATOMIC_ACQUIRE) == APP_QUIT;
 }
 
 ErrorCode app_request_quit(AppHandle app)
@@ -112,6 +132,36 @@ ErrorCode app_request_quit(AppHandle app)
     }
     /* Any thread, and a signal handler: no thread or state check. */
     return request_quit(app);
+}
+
+ErrorCode app_commit_if_running(AppHandle app, AppCommitHandler handler, void *context,
+                                bool *out_committed)
+{
+    if (!app || !handler || !out_committed) return CORE_INVALID_ARGUMENT;
+    if (gettid() != app->owner_tid || app->state != APP_LIFECYCLE_RUNNING)
+        return CORE_INVALID_STATE;
+
+    /* A signal handler on the owner cannot wait for the owner to publish. */
+    const sigset_t signals = ~(sigset_t)0;
+    sigset_t previous;
+    if (sigprocmask(SIG_BLOCK, &signals, &previous) < 0) return core_error_from_errno(errno);
+
+    ErrorCode code = CORE_OK;
+    u32 expected = 0;
+    *out_committed = __atomic_compare_exchange_n(&app->quit_state, &expected, APP_COMMITTING,
+                                                false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
+    if (*out_committed) {
+        handler(context);
+        u32 state = __atomic_fetch_and(&app->quit_state, ~(u32)APP_COMMITTING, __ATOMIC_RELEASE);
+        if ((state & APP_QUIT) && futex(&app->quit_state, FUTEX_WAKE_PRIVATE, 0x7fffffff,
+                                      NULL, NULL, 0) < 0)
+            code = core_error_from_errno(errno);
+    } else if (expected & APP_COMMITTING) {
+        code = CORE_INVALID_STATE;
+    }
+    if (sigprocmask(SIG_SETMASK, &previous, NULL) < 0 && code == CORE_OK)
+        code = core_error_from_errno(errno);
+    return code;
 }
 
 ErrorCode app_run(AppHandle app)

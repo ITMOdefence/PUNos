@@ -159,7 +159,7 @@ struct AppHandle {
     usize source_count;
     usize source_capacity;
     u64 source_serial;          /* serial of the last registered source */
-    volatile u32 quit_requested;    /* atomic: any thread, signal handler */
+    u32 quit_state;                 /* atomic: publication and quit bits */
     volatile u32 sigterm_received;  /* atomic: set by the signal handler */
     struct sigaction previous_sigterm;
     bool sigterm_installed;

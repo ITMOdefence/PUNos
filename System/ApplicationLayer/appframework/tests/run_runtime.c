@@ -427,6 +427,76 @@ static void sigterm_lifetime(void)
     EXPECT(94, app != NULL && app_destroy(&app) == CORE_OK);
 }
 
+typedef struct Publication {
+    AppHandle app;
+    u32 start_quit;
+    u32 quit_returned;
+    u32 published;
+    bool quit_first;
+} Publication;
+
+static i32 request_publication_quit(void *context)
+{
+    Publication *test = context;
+    while (!__atomic_load_n(&test->start_quit, __ATOMIC_ACQUIRE)) test_sleep_ms(1);
+    errno = EACCES;
+    ErrorCode code = app_request_quit(test->app);
+    if (code != CORE_OK || errno != EACCES) return 1;
+    __atomic_store_n(&test->quit_returned, 1, __ATOMIC_RELEASE);
+    return 0;
+}
+
+static void publish(void *context)
+{
+    Publication *test = context;
+    EXPECT(95, !test->quit_first);
+    EXPECT(96, app_request_quit(test->app) == CORE_INVALID_STATE);
+    u32 committing = __atomic_load_n(&test->app->quit_state, __ATOMIC_ACQUIRE);
+    __atomic_store_n(&test->start_quit, 1, __ATOMIC_RELEASE);
+    /* Observe the actual quit transition while the foreign caller waits. */
+    for (u32 i = 0; i < 2000 &&
+         __atomic_load_n(&test->app->quit_state, __ATOMIC_ACQUIRE) == committing; ++i)
+        test_sleep_ms(1);
+    EXPECT(97, __atomic_load_n(&test->app->quit_state, __ATOMIC_ACQUIRE) != committing &&
+               !libappframework_internal_quit_requested(test->app));
+    EXPECT(98, !__atomic_load_n(&test->quit_returned, __ATOMIC_ACQUIRE));
+    ++test->published;
+}
+
+static void publication_event(AppHandle app, AppEventSourceId source, EventMask events, void *context)
+{
+    (void)source; (void)events;
+    Publication *test = context;
+    ThreadHandle worker = NULL;
+    ThreadExitStatus status = -1;
+    bool committed;
+    EXPECT(99, thread_create(request_publication_quit, test, &worker) == CORE_OK);
+    if (test->quit_first) {
+        __atomic_store_n(&test->start_quit, 1, __ATOMIC_RELEASE);
+        EXPECT(100, thread_join(&worker, &status) == CORE_OK && status == 0);
+    }
+    EXPECT(101, app_commit_if_running(app, publish, test, &committed) == CORE_OK);
+    EXPECT(102, committed == !test->quit_first && test->published == committed);
+    if (worker) {
+        EXPECT(103, thread_join(&worker, &status) == CORE_OK && status == 0);
+    }
+    EXPECT(104, __atomic_load_n(&test->quit_returned, __ATOMIC_ACQUIRE) &&
+                libappframework_internal_quit_requested(app));
+}
+
+static void publication_vs_quit(bool quit_first)
+{
+    Publication test = {.app = test_app(), .quit_first = quit_first};
+    AppEventSourceId source;
+    bool committed;
+    EXPECT(105, test.app != NULL);
+    EXPECT(106, app_commit_if_running(test.app, publish, &test, &committed) == CORE_INVALID_STATE);
+    EXPECT(107, app_event_create_timer(test.app, 0, 0, publication_event, &test, &source) == CORE_OK);
+    EXPECT(108, app_run(test.app) == CORE_OK);
+    EXPECT(109, test.published == !quit_first);
+    EXPECT(110, app_event_remove(test.app, source) == CORE_OK && app_destroy(&test.app) == CORE_OK);
+}
+
 int main(void)
 {
     quit_before_run();
@@ -439,6 +509,8 @@ int main(void)
     quit_from_thread();
     sigterm();
     sigterm_lifetime();
+    publication_vs_quit(true);
+    publication_vs_quit(false);
     check_passed();
     return 0;
 }
