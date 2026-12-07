@@ -29,6 +29,10 @@ echo "Starting PUNos kernel and initramfs in QEMU."
 echo "Press Ctrl+A, then X to quit QEMU."
 
 KERNEL_COMMAND_LINE="console=ttyS0,115200 earlyprintk=serial,ttyS0,115200 rdinit=${INIT_PATH} panic=-1"
+if [[ "${INIT_PATH}" == "/init-smoke" ]]; then
+    # Keep kernel info messages from interrupting userspace test markers on ttyS0.
+    KERNEL_COMMAND_LINE+=" loglevel=6"
+fi
 QEMU_ARGUMENTS=(-nographic -no-reboot)
 if [[ -n "${PUNOS_DATA_IMAGE:-}" ]]; then
     if [[ ! -f "${PUNOS_DATA_IMAGE}" || ! -w "${PUNOS_DATA_IMAGE}" ]]; then
