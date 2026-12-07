@@ -55,7 +55,7 @@
 | `sys/string` | `application_id`, сообщения журнала и IPC endpoint |
 | `sys/eventloop` | Event loop, IPC-дескрипторы и таймеры |
 | `sys/time` | `DurationMs` для таймеров |
-| Syscall Wrappers | `sigaction()` для `SIGTERM`; `getpid()` и `gettid()` для записей журнала и проверки потока-владельца |
+| Syscall Wrappers | `sigaction()` для `SIGTERM`, `sigprocmask()` и `futex()` для порядка публикации и выхода, `getpid()` и `gettid()` для записей журнала и проверки потока-владельца |
 | `special/ipc` | Неблокирующие клиентские IPC-соединения |
 | `special/log` | Только константы и значения `LogSeverity` для совместимости с протоколом `logserv`; линковка не требуется |
 | `logserv` | Записи `app_log()` через `/run/punos/logserv.sock` |
@@ -218,6 +218,7 @@ UTF-8 (`LOG_COMPONENT_MAX_LENGTH`). Поля `application_id` и `display_name` 
 | `app_create(const AppConfig *config, AppHandle *out_app)` | `ErrorCode` | Проверяет конфигурацию, создаёт контекст, event loop и обработчик `SIGTERM`; запоминает вызывающий поток как поток-владельца |
 | `app_run(AppHandle app)` | `ErrorCode` | Выполняет event loop до запроса выхода (`CORE_OK`) или неустранимой ошибки event loop (код ошибки) |
 | `app_request_quit(AppHandle app)` | `ErrorCode` | Запрашивает штатный выход из `app_run()`; допустим из обработчика сигнала и из любого потока |
+| `app_commit_if_running(AppHandle app, AppCommitHandler handler, void *context, bool *out_committed)` | `ErrorCode` | В потоке-владельце во время `app_run()` выполняет короткую публикацию либо пропускает её, если выход уже запрошен |
 | `app_destroy(AppHandle *app)` | `ErrorCode` | Завершает висящие запросы, закрывает IPC-клиенты, освобождает контекст и записывает `NULL` |
 | `app_event_add_fd(AppHandle app, i32 fd, EventMask mask, AppEventHandler handler, void *context, AppEventSourceId *out_source)` | `ErrorCode` | Регистрирует невладеющий FD; `mask` — непустая комбинация `EVENT_READABLE` и `EVENT_WRITABLE` |
 | `app_event_create_timer(AppHandle app, DurationMs delay_ms, DurationMs period_ms, AppEventHandler handler, void *context, AppEventSourceId *out_source)` | `ErrorCode` | Регистрирует таймер; `period_ms = 0` — одноразовый, `delay_ms = 0` — срабатывание при ближайшем ожидании |
@@ -496,7 +497,11 @@ Framework всегда отправляет `protocol_version = 1`. Номера
    источников, все остальные операции и все callback выполняются только в нём.
    Исключение — `app_request_quit()`.
 4. `app_request_quit()` допустим из обработчика `SIGTERM` и из любого потока:
-   он устанавливает флаг выхода, пробуждает event loop и сохраняет `errno`.
+   он пробуждает event loop и сохраняет `errno`. Если уже выиграла публикация
+   через `app_commit_if_running()`, запрос возвращает успех после её завершения.
+   Если выиграл запрос выхода, публикация пропускается. Короткий обработчик
+   публикации выполняется в потоке-владельце с заблокированными сигналами.
+   Внутри него запрещены ожидание, вложенная публикация и вызов `app_request_quit()`.
    Другие публичные операции из обработчика сигнала не вызываются.
 5. Callback не выполняет длительные блокирующие операции. Из callback и
    обработчиков событий допустимы `app_log()`, `app_apps_*()`,
@@ -519,8 +524,8 @@ Framework всегда отправляет `protocol_version = 1`. Номера
     `app_create()` сохраняет `errno`, освобождает уже созданные ресурсы и
     преобразует ошибку через `core_error_from_errno()`. `app_destroy()`
     восстанавливает обработчик `SIGTERM`, который был до `app_create()`.
-11. Обработчик `SIGTERM` только устанавливает флаг, вызывает
-    `eventloop_wake()` и сохраняет `errno`. Запись о получении сигнала
+11. Обработчик `SIGTERM` запрашивает выход по правилу 4 и сохраняет `errno`.
+    Запись о получении сигнала
     делается из event loop, не из обработчика.
     Обработчик регистрируется в счётчике выполняющихся обработчиков до чтения
     указателя на `AppHandle`; `app_destroy()` сначала сбрасывает этот указатель,

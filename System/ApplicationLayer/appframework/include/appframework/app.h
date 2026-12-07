@@ -292,9 +292,21 @@ ErrorCode app_run(AppHandle app);
 
 /*
  * Requests a clean exit from app_run(). Safe from any thread and from a signal
- * handler: it sets a flag, wakes the event loop and preserves errno.
+ * handler. Preserves errno. If a publication is already running, it
+ * completes before the quit request is accepted.
  */
 ErrorCode app_request_quit(AppHandle app);
+
+/*
+ * Runs a short publication in the owner thread while app_run() is active.
+ * If quit won, CORE_OK sets *out_committed=false and skips the handler.
+ * Otherwise the handler runs exactly once and *out_committed=true. A quit
+ * request received during the handler is accepted after it returns.
+ * The handler must not wait, re-enter this operation or request quit.
+ */
+typedef void (*AppCommitHandler)(void *context);
+ErrorCode app_commit_if_running(AppHandle app, AppCommitHandler handler, void *context,
+                                bool *out_committed);
 
 /*
  * Ends pending requests (callbacks get CORE_INVALID_STATE), closes the IPC

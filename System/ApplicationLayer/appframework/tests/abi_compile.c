@@ -123,6 +123,8 @@ _Static_assert(APP_MSG_OPERATION_RESPOND == 4, "Respond");
 ErrorCode (*const abi_app_create)(const AppConfig *, AppHandle *) = app_create;
 ErrorCode (*const abi_app_run)(AppHandle) = app_run;
 ErrorCode (*const abi_app_request_quit)(AppHandle) = app_request_quit;
+ErrorCode (*const abi_app_commit_if_running)(AppHandle, AppCommitHandler, void *, bool *) =
+    app_commit_if_running;
 ErrorCode (*const abi_app_destroy)(AppHandle *) = app_destroy;
 ErrorCode (*const abi_app_event_add_fd)(AppHandle, i32, EventMask, AppEventHandler,
                                         void *, AppEventSourceId *) = app_event_add_fd;

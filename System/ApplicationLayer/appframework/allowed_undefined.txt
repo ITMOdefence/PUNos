@@ -8,6 +8,7 @@ eventloop_remove_source
 eventloop_update_fd
 eventloop_wait
 eventloop_wake
+futex
 getpid
 gettid
 ipc_connection_begin_connect
@@ -23,6 +24,7 @@ memory_copy
 memory_free
 memory_reallocate
 sigaction
+sigprocmask
 string_destroy
 string_from_c_str
 sys_errno_location
