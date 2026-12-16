@@ -60,8 +60,10 @@ def start(stack, arguments, **options):
     return process
 
 
-def start_netbro(stack, binary, port):
-    process = start(stack, [binary, "127.0.0.1", str(port), "game-1", "demo-invite", "20", "20"])
+def start_netbro(stack, binary, port, store):
+    environment = {**os.environ, "PUNOS_MSG_SECRET": "test-secret", "NETBRO_APP_ID": "netbro-test"}
+    process = start(stack, [binary, "127.0.0.1", str(port), store.path, "storage-test"],
+                    env=environment)
     deadline = time.monotonic() + TIMEOUT
     while time.monotonic() < deadline and process.poll() is None:
         try:
@@ -89,7 +91,7 @@ def update(app, wire):
     return event
 
 
-def participant(stack, location, args, wire, msgserv, secrets, port):
+def participant(stack, location, args, wire, msgserv, secrets, port, invite="first"):
     location.mkdir()
     start(stack, [msgserv], cwd=location)
     endpoint = location / "msgserv.sock"
@@ -103,7 +105,7 @@ def participant(stack, location, args, wire, msgserv, secrets, port):
     # A publish with zero recipients has not reached the bridge and can be retried.
     deadline = time.monotonic() + TIMEOUT
     while time.monotonic() < deadline and bridge.poll() is None:
-        delivered, dropped = command(app, type="join", request_id=location.name, invite="demo-invite")
+        delivered, dropped = command(app, type="join", request_id=location.name, invite=invite)
         assert dropped == 0
         if delivered:
             assert delivered == 1
@@ -117,22 +119,46 @@ def snapshot(event, request, revision, markers):
                      "revision": revision, "markers": markers, "request_id": request}, event
 
 
-def scenario(args, wire, directory, stack):
+def stop_store(store):
+    store.stop_requested.set()
+    store.join(timeout=5)
+    store.listener.close()
+    assert not store.is_alive()
+    if store.failure is not None:
+        raise store.failure
+
+
+def scenario(args, wire, backend, directory, stack):
     msgserv, secrets = build_brouk(args.brouk, directory)
+    store_dir = directory / "server"
+    store_dir.mkdir()
+    store = backend.Store(store_dir)
+    store.start()
+    stack.callback(stop_store, store)
     subprocess.run(["make", "-C", args.netbro], check=True)
     binary = args.netbro / "build/netbro"
     with socket.socket() as available:
         available.bind(("127.0.0.1", 0))
         port = available.getsockname()[1]
-    server = start_netbro(stack, binary, port)
+    server = start_netbro(stack, binary, port, store)
     a = participant(stack, directory / "a", args, wire, msgserv, secrets, port)
     b = participant(stack, directory / "b", args, wire, msgserv, secrets, start_proxy(stack, port))
     snapshot(update(a, wire), "a", 0, [])
     snapshot(update(b, wire), "b", 0, [])
+    c = participant(stack, directory / "c", args, wire, msgserv, secrets, port, invite="second")
+    large = update(c, wire)
+    assert large["type"] == "snapshot" and large["session_id"] == "game-2"
+    assert large["revision"] == 128 and large["request_id"] == "c"
+    assert len(large["markers"]) == 128
+    assert large["markers"][0]["kind"] == "語" * 21
 
     # A refused join must preserve A's active session and the invite used for recovery.
     assert command(a, type="join", request_id="wrong", invite="missing") == (1, 0)
     assert update(a, wire) == {"type": "error", "request_id": "wrong", "code": "invalid_invite"}
+
+    assert command(a, type="upsert_marker", request_id="offline",
+                   marker={"marker_id": "unavailable", "kind": "note", "x": 0, "y": 0}) == (1, 0)
+    assert update(a, wire) == {"type": "error", "request_id": "offline", "code": "backend_unavailable"}
 
     marker = {"marker_id": "M7", "kind": "заметка", "x": 4, "y": 9}
     assert command(a, type="upsert_marker", request_id="move", marker=marker) == (1, 0)
@@ -142,7 +168,7 @@ def scenario(args, wire, directory, stack):
 
     assert command(b, type="delete_marker", request_id="missing", marker_id="unknown") == (1, 0)
     assert update(b, wire) == {"type": "error", "request_id": "missing", "code": "marker_not_found"}
-    assert command(b, type="join", request_id="refresh", invite="demo-invite") == (1, 0)
+    assert command(b, type="join", request_id="refresh", invite="first") == (1, 0)
     snapshot(update(b, wire), "refresh", 1, [marker])
 
     assert command(b, type="delete_marker", request_id="remove", marker_id="M7") == (1, 0)
@@ -167,21 +193,32 @@ def scenario(args, wire, directory, stack):
     recovered = update(b, wire)
     snapshot(recovered, recovered["request_id"], 4 + len(markers), markers)
 
-    # Both bridges must resynchronize when the in-memory server restarts at revision zero.
-    stop(server)
-    start_netbro(stack, binary, port)
+    # A committed write with a lost reply yields an uncertain result and closes
+    # both session sockets. Rejoining reveals the write in the persisted snapshot.
+    lost = {"marker_id": "lost", "kind": "note", "x": 1, "y": 2}
+    assert command(a, type="upsert_marker", request_id="lost-write", marker=lost) == (1, 0)
+    assert update(a, wire) == {"type": "error", "request_id": "lost-write", "code": "delivery_unknown"}
+    persisted = markers + [lost]
     for app in (a, b):
         event = update(app, wire)
-        while event["type"] == "error" and "request_id" not in event:
-            event = update(app, wire)
-        snapshot(event, event["request_id"], 0, [])
-    print("Join, broadcast, error, delete, duplicate suppression, gap recovery, large snapshot and reconnect passed.")
+        snapshot(event, event["request_id"], 5 + len(markers), persisted)
+
+    # The backend keeps the session and revision across a NetBro process restart.
+    stop(server)
+    start_netbro(stack, binary, port, store)
+    for app in (a, b):
+        event = update(app, wire)
+        snapshot(event, event["request_id"], 5 + len(markers), persisted)
+    large = update(c, wire)
+    assert large["type"] == "snapshot" and large["revision"] == 128
+    assert large["session_id"] == "game-2" and len(large["markers"]) == 128
+    print("Join, broadcast, errors, duplicate suppression, gap recovery, uncertain write and persistent restart passed.")
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--client", type=Path, required=True, help="Built PUNos netbro-client binary")
-    parser.add_argument("--netbro", type=Path, required=True, help="NetBro feat/netbro-server checkout")
+    parser.add_argument("--netbro", type=Path, required=True, help="NetBro main checkout with the server backend test")
     parser.add_argument("--brouk", type=Path, required=True, help="brouk checkout with make vendor completed")
     args = parser.parse_args()
     args.client, args.netbro, args.brouk = args.client.resolve(), args.netbro.resolve(), args.brouk.resolve()
@@ -189,8 +226,11 @@ def main():
     spec = importlib.util.spec_from_file_location("brouk_integration", args.brouk / "tests/integration.py")
     wire = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(wire)
+    backend_spec = importlib.util.spec_from_file_location("netbro_integration", args.netbro / "tests/integration.py")
+    backend = importlib.util.module_from_spec(backend_spec)
+    backend_spec.loader.exec_module(backend)
     with tempfile.TemporaryDirectory(prefix="netbro-") as directory, ExitStack() as stack:
-        scenario(args, wire, Path(directory), stack)
+        scenario(args, wire, backend, Path(directory), stack)
 
 
 if __name__ == "__main__":
