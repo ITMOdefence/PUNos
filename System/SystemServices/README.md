@@ -18,8 +18,9 @@ never launched by initserv. Both generators derive the identical SHA-256
 PlatformRegistryId from the whole canonical registry and reject native app
 ID/path mismatches. Files are not loaded at runtime.
 
-The default registry enables logserv, appserv and the three GUI services. The device services have
-disabled entries with no guessed hardware paths or camera parameters. An
+The default registry enables logserv, appserv, msgserv, the three GUI services
+and the persistent `shell` service. The device services have disabled entries
+with no guessed hardware paths or camera parameters. An
 explicit platform registry can enable them with `/dev/videoN` and
 `/dev/input/eventN` arguments. `PUNOS_REGISTRY=/absolute/path.json`
 `System/scripts/build-initramfs.sh` compiles that registry and installs only

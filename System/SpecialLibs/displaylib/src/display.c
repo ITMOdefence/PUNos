@@ -43,9 +43,8 @@ static DisplayMode display_mode(GraphicsMode mode)
 ErrorCode display_backend_open(const DisplayBackendConfig *config,
                                DisplayBackendHandle *out_backend)
 {
-    static const GraphicsDeviceConfig device_config = {
-        { 1080, 1920, 60000 }, true
-    };
+    GraphicsDeviceConfig device_config = { { 1080, 1920, 60000 }, true,
+                                           NULL };
     MemoryBlock block;
     struct DisplayBackendHandle *backend;
     GraphicsDeviceHandle device;
@@ -60,6 +59,10 @@ ErrorCode display_backend_open(const DisplayBackendConfig *config,
     }
     if (config->device_path != NULL &&
         string_c_str(config->device_path, &ignored_path) != CORE_OK) {
+        return CORE_INVALID_PATH;
+    }
+    if (config->capture_path != NULL &&
+        string_c_str(config->capture_path, &device_config.capture_path) != CORE_OK) {
         return CORE_INVALID_PATH;
     }
     result = memory_allocate(sizeof(*backend), &block);

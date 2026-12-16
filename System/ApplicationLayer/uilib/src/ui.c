@@ -351,6 +351,13 @@ static ErrorCode begin_rebind(struct UiViewHandle *view)
 
 static void fail_view(struct UiViewHandle *view, ErrorCode error)
 {
+    if (error == CORE_INVALID_STATE && view->surface_id != 0) {
+        /* windowserv may have accepted the socket before its controller bind
+         * to compositorserv completed. Keep the surface and retry the window
+         * creation on the next readiness tick instead of losing the view. */
+        view->state = UI_VIEW_WAITING_CONNECTIONS;
+        return;
+    }
     view->state = UI_VIEW_FAILED;
     emit(view, (UiEvent){ .kind = UI_EVENT_SERVICE_ERROR, .error = error });
 }
@@ -736,7 +743,9 @@ static void connection_event(AppHandle app, AppEventSourceId source,
         if (descriptor != IPC_NO_DESCRIPTOR) (void)close(descriptor);
         keep_first(&result, ipc_message_destroy(&message));
     }
-    if (result != CORE_OK) (void)connection_close(connection);
+    if (result != CORE_OK) {
+        (void)connection_close(connection);
+    }
 }
 
 static ErrorCode connection_open(struct UiContextHandle *context,
@@ -780,6 +789,7 @@ static void reconnect_event(AppHandle app, AppEventSourceId source,
                               WINDOW_ENDPOINT,
                               sizeof(WINDOW_ENDPOINT) - 1);
     }
+    (void)start_waiting_views(context);
 }
 
 ErrorCode ui_initialize(AppHandle app, const UiConfig *config,

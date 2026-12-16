@@ -22,6 +22,18 @@ static bool option_value(const char *argument, const char *name,
     return true;
 }
 
+static bool option_flag(const char *argument, const char *name)
+{
+    usize index = 0;
+
+    if (argument == NULL || name == NULL) return false;
+    while (name[index] != '\0') {
+        if (argument[index] != name[index]) return false;
+        ++index;
+    }
+    return argument[index] == '\0';
+}
+
 static i32 hex_digit(char value)
 {
     if (value >= '0' && value <= '9') return value - '0';
@@ -91,6 +103,7 @@ int main(int argc, char **argv, char **envp)
     config.scale = GUI_SCALE_1X;
     config.orientation = GUI_ORIENTATION_NORMAL;
     config.safe_insets = (GuiInsets){ 0, 0, 0, 0 };
+    config.bootstrap_foreground = false;
 
     for (index = 1; index < argc; ++index) {
         const char *value;
@@ -113,6 +126,8 @@ int main(int argc, char **argv, char **envp)
             if (!parse_u32(value, &config.viewport_height)) {
                 return PROCESS_EXIT_INVALID_ARGUMENT;
             }
+        } else if (option_flag(argv[index], "--bootstrap-foreground")) {
+            config.bootstrap_foreground = true;
         } else {
             return PROCESS_EXIT_INVALID_ARGUMENT;
         }

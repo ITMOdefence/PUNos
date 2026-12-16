@@ -1,15 +1,16 @@
 # Build service snapshots against this PUNos tree, never their vendored libs.
 PUNOS_ROOT := $(abspath ../..)
 REGISTRY ?= $(PUNOS_ROOT)/System/SystemServices/platform_registry.json
-APPSERV_ARGS := PUNOS_DIR=$(PUNOS_ROOT) REGISTRY=$(REGISTRY) METADATA=../applications.json
+METADATA ?= ../applications.json
+APPSERV_ARGS := PUNOS_DIR=$(PUNOS_ROOT) REGISTRY=$(REGISTRY) METADATA=$(METADATA)
 
-.PHONY: all appserv msgserv camserv IOserv displayserv compositorserv windowserv netbro-client runtime-test check clean
-all: appserv msgserv camserv IOserv displayserv compositorserv windowserv netbro-client
+.PHONY: all appserv msgserv camserv IOserv displayserv compositorserv windowserv netbro-client gui-launcher panel shell runtime-test check clean
+all: appserv msgserv camserv IOserv displayserv compositorserv windowserv netbro-client gui-launcher panel shell
 
 appserv:
 	$(MAKE) -C appserv $(APPSERV_ARGS) all
 msgserv:
-	$(MAKE) -C msgserv PUNOS_DIR=$(PUNOS_ROOT) REGISTRY=$(REGISTRY) METADATA=../applications.json all
+	$(MAKE) -C msgserv PUNOS_DIR=$(PUNOS_ROOT) REGISTRY=$(REGISTRY) METADATA=$(METADATA) all
 camserv:
 	$(MAKE) -C camserv PUNOS_DIR=$(PUNOS_ROOT) all
 IOserv:
@@ -22,6 +23,13 @@ windowserv:
 	$(MAKE) -C windowserv all
 netbro-client:
 	$(MAKE) -C netbro-client all
+gui-launcher:
+	$(MAKE) -C $(PUNOS_ROOT)/System/ApplicationLayer/uilib demo
+	$(MAKE) -C gui-launcher PUNOS_DIR=$(PUNOS_ROOT) all
+panel:
+	$(MAKE) -C $(PUNOS_ROOT)/System/ApplicationLayer/panel all
+shell:
+	$(MAKE) -C shell PUNOS_DIR=$(PUNOS_ROOT) all
 
 runtime-test:
 	$(MAKE) -C appserv $(APPSERV_ARGS) build/service_test
@@ -47,6 +55,8 @@ clean:
 	$(MAKE) -C compositorserv clean
 	$(MAKE) -C windowserv clean
 	$(MAKE) -C netbro-client clean
+	$(MAKE) -C shell clean
+	$(MAKE) -C $(PUNOS_ROOT)/System/ApplicationLayer/panel clean
 
 logserv:
 	$(MAKE) -C logserv PUNOS_DIR=$(PUNOS_ROOT) all

@@ -22,6 +22,9 @@ typedef struct WindowServiceConfig {
     u32 scale;
     GuiDisplayOrientation orientation;
     GuiInsets safe_insets;
+    /* Bring the first application window to the foreground when no shell is
+     * connected. Used by the bootstrap GUI profile until the shell lands. */
+    bool bootstrap_foreground;
 } WindowServiceConfig;
 
 ErrorCode window_service_create(

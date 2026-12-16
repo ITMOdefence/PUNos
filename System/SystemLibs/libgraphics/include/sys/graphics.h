@@ -27,6 +27,9 @@ typedef struct GraphicsMode {
 typedef struct GraphicsDeviceConfig {
     GraphicsMode initial_mode;
     bool enabled;
+    /* Optional deterministic capture for the software backend.  When set,
+     * every completed present writes an XRGB8888 PPM image to this path. */
+    const char *capture_path;
 } GraphicsDeviceConfig;
 
 typedef struct GraphicsOutputInfo {

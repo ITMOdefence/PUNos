@@ -6,7 +6,7 @@
 
 static void test_software_backend(void)
 {
-    GraphicsDeviceConfig config = { { 4, 3, 60000 }, true };
+    GraphicsDeviceConfig config = { { 4, 3, 60000 }, true, NULL };
     GraphicsDeviceHandle device;
     GraphicsOutputInfo output;
     SharedMemory shared;

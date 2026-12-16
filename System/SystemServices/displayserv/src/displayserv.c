@@ -651,6 +651,7 @@ ErrorCode display_service_create(const String *endpoint,
     config.endpoint = endpoint;
     config.backend_name = &backend_name;
     config.device_path = NULL;
+    config.capture_path = NULL;
     config.presenter_token = presenter_token;
     result = display_service_create_config(&config, out_service);
     (void)string_destroy(&backend_name);
@@ -684,6 +685,7 @@ ErrorCode display_service_create_config(const DisplayServiceConfig *config,
     }
     backend_config.backend_name = config->backend_name;
     backend_config.device_path = config->device_path;
+    backend_config.capture_path = config->capture_path;
     result = display_backend_open(&backend_config, &service->backend);
     if (result != CORE_OK) goto fail_block;
     {

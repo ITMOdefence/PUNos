@@ -13,6 +13,7 @@ typedef struct DisplayServiceConfig {
     const String *endpoint;
     const String *backend_name;
     const String *device_path;
+    const String *capture_path;
     const u8 *presenter_token;
 } DisplayServiceConfig;
 

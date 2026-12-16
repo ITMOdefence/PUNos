@@ -96,7 +96,7 @@
 | `DisplayBackendHandle` | Непрозрачный указатель: `struct DisplayBackendHandle *` | `NULL` или открытый backend | Контекст одного graphics backend |
 | `DisplayOutputHandle` | Непрозрачный невладеющий указатель | Выход текущего backend | Физический или виртуальный дисплей |
 | `DisplayFrameHandle` | Непрозрачный указатель | Imported frame текущего backend | Кадр, пригодный для present |
-| `DisplayBackendConfig` | `const String *backend_name`, `const String *device_path` | Корректные UTF-8 строки; путь может отсутствовать для default backend | Конфигурация открытия backend |
+| `DisplayBackendConfig` | `const String *backend_name`, `const String *device_path`, `const String *capture_path` | Корректные UTF-8 строки; пути могут отсутствовать для default backend; `capture_path` включает детерминированный PPM-снимок software backend | Конфигурация открытия backend |
 | `DisplayMode` | `u32 width_px`, `u32 height_px`, `u32 refresh_millihz` | Ненулевые размеры и частота | Один поддерживаемый режим |
 | `DisplayOutputInfo` | `u64 backend_output_id`, `String name`, `bool connected`, `bool enabled`, физический размер, текущий режим и список режимов | Снимок одного выхода | Метаданные дисплея |
 | `DisplayOutputInfoList` | `DisplayOutputInfo *items`, `usize count` | Владеющий массив от `0` элементов | Результат перечисления выходов |

@@ -27,6 +27,7 @@ class Mutation:
 IPC = "SpecialLibs/ipclib/src/ipc.c"
 INPUT = "SpecialLibs/inputlib/src/input.c"
 CAMERA = "SpecialLibs/camlib/src/camera.c"
+DISPLAY = "SpecialLibs/displaylib/src/display.c"
 LOG = "SpecialLibs/loglib/src/log.c"
 V4L2 = "SystemLibs/libv4l2/src/v4l2.c"
 MUTATIONS = [
@@ -71,6 +72,9 @@ MUTATIONS = [
     Mutation("camera stop failure state", "SpecialLibs/camlib", CAMERA, (
         ("camera->state = CAMERA_STATE_DEVICE_LOST;\n        camera->configured_frames = 0;",
          "camera->state = CAMERA_STATE_STREAMING;\n        camera->configured_frames = 0;"),), 166),
+    Mutation("display destroy busy frame", "SpecialLibs/displaylib", DISPLAY, (
+        ("result = graphics_frame_destroy(&handle->frame);\n    if (result != CORE_OK) {\n        return result;\n    }\n    block = handle->handle_block;",
+         "result = graphics_frame_destroy(&handle->frame);\n    if (false && result != CORE_OK) {\n        return result;\n    }\n    block = handle->handle_block;"),), 9),
     Mutation("input partial frame after read failure", "SpecialLibs/inputlib", INPUT, (
         ("/* The raw layer has not consumed events on failure.",
          "input_discard_all(device);\n                /* The raw layer has not consumed events on failure."),), 116),

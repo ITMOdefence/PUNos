@@ -16,6 +16,7 @@ SYSTEM_LIBS_SELFTESTS := $(SYSTEM_LIBS_DIR)/libcore/build/core_runtime \
                          $(SYSTEM_LIBS_DIR)/libgraphics/build/graphics_runtime \
                          $(SYSTEM_LIBS_DIR)/libstr/build/string_runtime \
                          $(SYSTEM_LIBS_DIR)/libfile/build/file_runtime \
+                         $(SYSTEM_LIBS_DIR)/libdb/build/db_runtime \
                          $(SYSTEM_LIBS_DIR)/libtime/build/time_runtime \
                          $(SYSTEM_LIBS_DIR)/libprocess/build/process_runtime \
                          $(SYSTEM_LIBS_DIR)/libthread/build/thread_runtime \
@@ -27,6 +28,7 @@ SPECIAL_LIBS_DIR := ../SpecialLibs
 APPLICATION_LAYER_DIR := ../ApplicationLayer
 SYSTEM_SERVICES_DIR := ../SystemServices
 REGISTRY ?= $(abspath $(SYSTEM_SERVICES_DIR)/platform_registry.json)
+METADATA ?= $(abspath $(SYSTEM_SERVICES_DIR)/applications.json)
 # Runtime tests of Special Libs, packaged as /punos/bin/<name>-selftest.
 SPECIAL_LIBS_SELFTESTS := $(SPECIAL_LIBS_DIR)/ipclib/build/ipc_runtime \
                          $(SPECIAL_LIBS_DIR)/loglib/build/log_runtime \
@@ -61,7 +63,7 @@ endif
 all: $(INIT) $(BUILD_DIR)/init-smoke $(STUB) $(BUILD_DIR)/services-bootcheck $(SMOKE_MESSAGING_PROBE) $(SYSCALL_SELFTEST) $(SYSTEM_LIBS_SELFTESTS) $(SPECIAL_LIBS_SELFTESTS) $(APPFRAMEWORK_SELFTESTS) system-services
 
 system-services:
-	$(MAKE) -C $(SYSTEM_SERVICES_DIR) REGISTRY=$(REGISTRY) all runtime-test
+	$(MAKE) -C $(SYSTEM_SERVICES_DIR) REGISTRY=$(REGISTRY) METADATA=$(METADATA) all runtime-test
 ifeq ($(PUNOS_IMAGE_MODE),smoke)
 	$(MAKE) -C $(SYSTEM_SERVICES_DIR)/msgserv BUILD_DIR=build/qemu-smoke \
 	    CONFIG=tests/qemu/messaging.json METADATA=tests/qemu/applications.json \

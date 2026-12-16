@@ -121,6 +121,7 @@ struct WindowServiceHandle {
     WindowClient clients[WINDOW_SERVICE_CLIENT_MAX];
     WindowRecord windows[WINDOW_SERVICE_WINDOW_MAX];
     WindowClient *shell_client;
+    bool bootstrap_foreground;
     u8 shell_token[WINDOW_SERVICE_SHELL_TOKEN_SIZE];
     u64 next_window_id;
     u64 next_configure_serial;
@@ -1141,8 +1142,18 @@ static ErrorCode handle_window_show(WindowServiceHandle service,
                               CORE_INVALID_STATE);
     }
     if (window->lifecycle == GUI_WINDOW_LIFECYCLE_HIDDEN) {
-        window->lifecycle = role_can_activate(window->role) ?
-            GUI_WINDOW_LIFECYCLE_BACKGROUND : GUI_WINDOW_LIFECYCLE_FOREGROUND;
+        /* Before the shell exists, the first published app is the only
+         * usable foreground surface. Once a shell has an active window, its
+         * activation policy remains authoritative. */
+        if (role_can_activate(window->role) &&
+            service->bootstrap_foreground &&
+            service->shell_client == NULL && service->active_window_id == 0) {
+            window->lifecycle = GUI_WINDOW_LIFECYCLE_FOREGROUND;
+            service->active_window_id = window->window_id;
+        } else {
+            window->lifecycle = role_can_activate(window->role) ?
+                GUI_WINDOW_LIFECYCLE_BACKGROUND : GUI_WINDOW_LIFECYCLE_FOREGROUND;
+        }
     }
     result = cancel_touch_if_input_target_changed(service);
     if (result != CORE_OK) return result;
@@ -1771,6 +1782,29 @@ static void reconnect_tick(WindowServiceHandle service)
     }
 }
 
+static ErrorCode retry_scene_policies(WindowServiceHandle service)
+{
+    ErrorCode first_error = CORE_OK;
+    usize index;
+
+    if (service->compositor_state != WINDOW_COMPOSITOR_READY ||
+        service->compositor_connection == NULL) {
+        return CORE_OK;
+    }
+    for (index = 0; index < WINDOW_SERVICE_WINDOW_MAX; ++index) {
+        WindowRecord *window = &service->windows[index];
+        ErrorCode result;
+
+        if (!window->active || !window->scene_policy_dirty ||
+            window->scene_operation_pending) {
+            continue;
+        }
+        result = apply_scene_policy(service, window);
+        if (result != CORE_OK && first_error == CORE_OK) first_error = result;
+    }
+    return first_error;
+}
+
 static void compositor_suspend(WindowServiceHandle service)
 {
     WindowCompositorState previous_state = service->compositor_state;
@@ -1962,6 +1996,15 @@ static ErrorCode scene_handle_result(WindowServiceHandle service,
     }
 
     if (result->error != CORE_OK) {
+        if (result->error == CORE_INVALID_STATE &&
+            completed == WINDOW_SCENE_STEP_VISIBILITY &&
+            !window->create_pending && !window->rebind_pending) {
+            /* The surface has no committed buffer yet: the application is
+             * about to draw its first frame. Keep the scene node bound and
+             * retry from the periodic tick instead of suspending the window. */
+            window->scene_policy_dirty = true;
+            return CORE_OK;
+        }
         if (window->destroy_pending) {
             if (completed != WINDOW_SCENE_STEP_REMOVE && window->scene_bound) {
                 return scene_queue_step(service, window,
@@ -2983,6 +3026,7 @@ ErrorCode window_service_create(
     config.scale = GUI_SCALE_1X;
     config.orientation = GUI_ORIENTATION_NORMAL;
     config.safe_insets = (GuiInsets){ 0, 0, 0, 0 };
+    config.bootstrap_foreground = false;
     return window_service_create_config(&config, out_service);
 }
 
@@ -3018,6 +3062,7 @@ ErrorCode window_service_create_config(
     service->scale = config->scale != 0 ? config->scale : GUI_SCALE_1X;
     service->orientation = config->orientation;
     service->safe_insets = config->safe_insets;
+    service->bootstrap_foreground = config->bootstrap_foreground;
     for (index = 0; index < WINDOW_SERVICE_SHELL_TOKEN_SIZE; ++index) {
         service->shell_token[index] = config->shell_token[index];
     }
@@ -3103,7 +3148,8 @@ ErrorCode window_service_poll(WindowServiceHandle service,
         if (events[index].source_id == service->reconnect_source &&
             service->reconnect_source != 0) {
             reconnect_tick(service);
-            result = reconnect_dependencies(service);
+            result = retry_scene_policies(service);
+            if (result == CORE_OK) result = reconnect_dependencies(service);
         } else if (events[index].source_id == service->server_source) {
             result = accept_clients(service);
         } else if (events[index].source_id == service->compositor_source &&

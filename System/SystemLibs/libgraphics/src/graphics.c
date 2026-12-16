@@ -18,6 +18,7 @@ struct GraphicsDeviceHandle {
     u32 orientation;
     GraphicsMode mode;
     MemoryBlock framebuffer;
+    const char *capture_path;
     QueuedEvent events[GRAPHICS_PRESENT_QUEUE_DEPTH];
     usize event_head;
     usize event_count;
@@ -34,6 +35,123 @@ struct GraphicsFrameHandle {
 static ErrorCode last_error(void)
 {
     return core_error_from_errno(errno);
+}
+
+static void write_number(char *buffer, usize *offset, u32 value)
+{
+    char digits[10];
+    usize count = 0;
+    do {
+        digits[count++] = (char)('0' + value % 10);
+        value /= 10;
+    } while (value != 0);
+    while (count != 0) buffer[(*offset)++] = digits[--count];
+}
+
+static ErrorCode write_all(i32 file, const void *data, usize size)
+{
+    const u8 *bytes = (const u8 *)data;
+    while (size != 0) {
+        ssize_t written = write(file, bytes, size);
+        if (written <= 0) return last_error();
+        bytes += (usize)written;
+        size -= (usize)written;
+    }
+    return CORE_OK;
+}
+
+static ErrorCode capture_frame(const struct GraphicsDeviceHandle *device)
+{
+    static const char marker[] = "PUNos graphics: capture complete\n";
+    char header[64];
+    usize header_size = 0;
+    usize row;
+    usize pixel_count;
+    usize pixel_size;
+    usize total_size;
+    i32 file;
+    MemoryBlock frame_block = { NULL, 0 };
+    u8 *pixels;
+    ErrorCode result;
+    bool has_content = false;
+
+    if (device->capture_path == NULL || device->capture_path[0] == '\0') {
+        return CORE_OK;
+    }
+    /* The compositor presents an initial cleared frame before applications
+     * publish their first buffer. Do not replace a useful capture with that
+     * bootstrap frame; this also makes the capture deterministic for CI. */
+    for (row = 0; row < device->mode.height_px && !has_content; ++row) {
+        const u8 *source = device->framebuffer.data + row * device->mode.width_px * 4;
+        for (usize column = 0; column < device->mode.width_px; ++column) {
+            if (source[column * 4] != 0 || source[column * 4 + 1] != 0 ||
+                source[column * 4 + 2] != 0) {
+                has_content = true;
+                break;
+            }
+        }
+    }
+    if (!has_content) return CORE_OK;
+    header[header_size++] = 'P'; header[header_size++] = '6';
+    header[header_size++] = '\n';
+    write_number(header, &header_size, device->mode.width_px);
+    header[header_size++] = ' ';
+    write_number(header, &header_size, device->mode.height_px);
+    header[header_size++] = '\n';
+    header[header_size++] = '2'; header[header_size++] = '5';
+    header[header_size++] = '5'; header[header_size++] = '\n';
+    result = core_size_multiply(device->mode.width_px,
+                                device->mode.height_px, &pixel_count);
+    if (result == CORE_OK) {
+        result = core_size_multiply(pixel_count, 3, &pixel_size);
+    }
+    if (result == CORE_OK && pixel_size > ((usize)-1) - header_size) {
+        result = CORE_OVERFLOW;
+    }
+    if (result != CORE_OK) return result;
+    total_size = header_size + pixel_size;
+    /* Build the complete PPM in memory so the capture is a single write()
+     * operation instead of thousands of small syscalls. */
+    result = memory_allocate(total_size, &frame_block);
+    if (result != CORE_OK) return result;
+    for (usize index = 0; index < header_size; ++index) {
+        frame_block.data[index] = (u8)header[index];
+    }
+    pixels = frame_block.data + header_size;
+    for (row = 0; row < device->mode.height_px; ++row) {
+        const u8 *source = device->framebuffer.data + row * device->mode.width_px * 4;
+        u8 *destination = pixels + row * device->mode.width_px * 3;
+        for (usize column = 0; column < device->mode.width_px; ++column) {
+            destination[column * 3] = source[column * 4 + 2];
+            destination[column * 3 + 1] = source[column * 4 + 1];
+            destination[column * 3 + 2] = source[column * 4];
+        }
+    }
+    file = open(device->capture_path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC,
+                0644);
+    if (file < 0) {
+        ErrorCode error = last_error();
+        (void)memory_free(&frame_block);
+        return error;
+    }
+    result = write_all(file, frame_block.data, total_size);
+    if (memory_free(&frame_block) != CORE_OK && result == CORE_OK)
+        result = CORE_IO_ERROR;
+    if (result == CORE_OK && fsync(file) != 0) result = last_error();
+    if (close(file) != 0 && result == CORE_OK) result = last_error();
+    if (result == CORE_OK) {
+        /* Persist the directory entry too: QEMU is stopped right after the
+         * marker, without a clean unmount. */
+        i32 directory = open("/data", O_RDONLY | O_DIRECTORY | O_CLOEXEC, 0);
+        if (directory >= 0) {
+            (void)fsync(directory);
+            (void)close(directory);
+        }
+    }
+    if (result == CORE_OK) {
+        (void)write(STDERR_FILENO, marker, sizeof(marker) - 1);
+    }
+    return result;
 }
 
 static ErrorCode validate_mode(GraphicsMode mode)
@@ -129,6 +247,7 @@ ErrorCode graphics_device_open(const GraphicsDeviceConfig *config,
     device->orientation = GRAPHICS_ORIENTATION_NORMAL;
     device->mode = config->initial_mode;
     device->framebuffer = framebuffer;
+    device->capture_path = config->capture_path;
     device->event_head = 0;
     device->event_count = 0;
     *out_device = device;
@@ -310,6 +429,8 @@ ErrorCode graphics_output_present(GraphicsDeviceHandle device, u64 output_id,
     if (result != CORE_OK) {
         return result;
     }
+    result = capture_frame(device);
+    if (result != CORE_OK) return result;
     tail = (device->event_head + device->event_count) %
            GRAPHICS_PRESENT_QUEUE_DEPTH;
     device->events[tail].event.type = GRAPHICS_EVENT_PRESENT_COMPLETE;

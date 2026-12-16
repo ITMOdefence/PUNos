@@ -22,6 +22,7 @@ typedef u32 DisplayPixelFormat;
 typedef struct DisplayBackendConfig {
     const String *backend_name;
     const String *device_path;
+    const String *capture_path;
 } DisplayBackendConfig;
 
 typedef struct DisplayMode {

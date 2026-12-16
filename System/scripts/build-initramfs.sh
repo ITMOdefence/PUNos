@@ -10,8 +10,53 @@ IMAGES_DIR="${SYSTEM_DIR}/images"
 ARCHIVE_PATH="${IMAGES_DIR}/punos-initramfs.cpio.gz"
 REGISTRY="${PUNOS_REGISTRY:-${SYSTEM_DIR}/SystemServices/platform_registry.json}"
 IMAGE_MODE="${PUNOS_IMAGE_MODE:-production}"
+GUI_PROFILE="${PUNOS_GUI_PROFILE:-0}"
+METADATA="${PUNOS_METADATA:-${SYSTEM_DIR}/SystemServices/applications.json}"
 if [[ "${IMAGE_MODE}" != production && "${IMAGE_MODE}" != smoke ]]; then
     echo "PUNOS_IMAGE_MODE must be production or smoke" >&2
+    exit 1
+fi
+
+TEMP_REGISTRY=""
+if [[ "${GUI_PROFILE}" == 1 ]]; then
+    TEMP_REGISTRY="$(mktemp --tmpdir="${TMPDIR:-/tmp}" punos-gui-registry.XXXXXX.json)"
+    python3 - "${REGISTRY}" "${TEMP_REGISTRY}" <<'PY'
+import json, sys
+source, target = sys.argv[1:]
+with open(source, encoding='utf-8') as stream:
+    registry = json.load(stream)
+services = registry['services']
+for service in services:
+    if service['service_id'] == 'IOserv':
+        service['enabled'] = True
+        service['arguments'] = [
+            '--device=/dev/input/event%d' % index for index in range(6)]
+    if service['service_id'] == 'camserv':
+        service['enabled'] = True
+        service['arguments'] = [
+            '--device=/dev/video0', '--format=Yuyv',
+            '--width=320', '--height=240', '--fps=1']
+for service in services:
+    if service['service_id'] == 'logserv':
+        service['arguments'] = ['--log-path=/data/punos-system.log']
+    if service['service_id'] == 'displayserv':
+        service['arguments'] = [
+            '--backend=software',
+            '--presenter-token=@PUNOS_PRESENTER_TOKEN@',
+            '--capture=/data/punos.ppm']
+    if service['service_id'] == 'windowserv':
+        service['arguments'].append('--bootstrap-foreground')
+registry['native_apps'] = [
+    {'application_id': 'hello-ui', 'executable': '/punos/bin/guidemo'},
+    {'application_id': 'system-panel', 'executable': '/punos/bin/system-panel'}]
+with open(target, 'w', encoding='utf-8') as stream:
+    json.dump(registry, stream, ensure_ascii=False, indent=2)
+    stream.write('\n')
+PY
+    REGISTRY="${TEMP_REGISTRY}"
+    trap 'rm -f "${TEMP_REGISTRY}"' EXIT
+elif [[ "${GUI_PROFILE}" != 0 ]]; then
+    echo "PUNOS_GUI_PROFILE must be 0 or 1" >&2
     exit 1
 fi
 
@@ -23,6 +68,7 @@ for command_name in cpio find grep gzip install make nm python3 readelf sort tou
 done
 
 make --directory "${BOOT_DIR}" REGISTRY="${REGISTRY}" \
+    METADATA="${METADATA}" \
     PUNOS_IMAGE_MODE="${IMAGE_MODE}" all
 
 ACTIVE_EXTRA_SERVICES="$(python3 - "${REGISTRY}" <<'PY'
@@ -47,6 +93,7 @@ SELF_TESTS=(
     "SystemLibs/libgraphics/build/graphics_runtime:libgraphics-selftest"
     "SystemLibs/libstr/build/string_runtime:libstr-selftest"
     "SystemLibs/libfile/build/file_runtime:libfile-selftest"
+    "SystemLibs/libdb/build/db_runtime:libdb-selftest"
     "SystemLibs/libtime/build/time_runtime:libtime-selftest"
     "SystemLibs/libprocess/build/process_runtime:libprocess-selftest"
     "SystemLibs/libthread/build/thread_runtime:libthread-selftest"
@@ -99,6 +146,9 @@ verify_elf "${SYSTEM_DIR}/SystemServices/initserv/build/initserv"
 verify_elf "${SYSTEM_DIR}/SystemServices/logserv/build/logserv"
 verify_elf "${SYSTEM_DIR}/SystemServices/appserv/build/appserv"
 verify_elf "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client"
+verify_elf "${SYSTEM_DIR}/SystemServices/gui-launcher/build/gui-launcher"
+verify_elf "${SYSTEM_DIR}/ApplicationLayer/uilib/build/guidemo"
+verify_elf "${SYSTEM_DIR}/ApplicationLayer/panel/build/system-panel"
 for service in ${ACTIVE_EXTRA_SERVICES}; do
     verify_elf "${SYSTEM_DIR}/SystemServices/${service}/build/${service}"
 done
@@ -134,6 +184,12 @@ install -m 0755 "${SYSTEM_DIR}/SystemServices/appserv/build/appserv" \
     "${ROOTFS_DIR}/punos/bin/appserv"
 install -m 0755 "${SYSTEM_DIR}/SystemServices/netbro-client/build/netbro-client" \
     "${ROOTFS_DIR}/punos/bin/netbro-client"
+install -m 0755 "${SYSTEM_DIR}/SystemServices/gui-launcher/build/gui-launcher" \
+    "${ROOTFS_DIR}/punos/bin/gui-launcher"
+install -m 0755 "${SYSTEM_DIR}/ApplicationLayer/uilib/build/guidemo" \
+    "${ROOTFS_DIR}/punos/bin/guidemo"
+install -m 0755 "${SYSTEM_DIR}/ApplicationLayer/panel/build/system-panel" \
+    "${ROOTFS_DIR}/punos/bin/system-panel"
 for service in ${ACTIVE_EXTRA_SERVICES}; do
     install -m 0755 "${SYSTEM_DIR}/SystemServices/${service}/build/${service}" \
         "${ROOTFS_DIR}/punos/bin/${service}"

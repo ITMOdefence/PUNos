@@ -262,7 +262,7 @@ static void test_thread_api(void)
     }
 }
 
-_Noreturn void _start(void)
+__attribute__((used)) _Noreturn static void test_entry(void)
 {
     static const char message[] = "full syscall wrappers runtime test passed\n";
     static struct RuntimeThreadState state;
@@ -287,3 +287,19 @@ _Noreturn void _start(void)
     }
     exit(0);
 }
+
+/* Linux enters a process with %rsp 16-byte aligned, but a C function called
+ * directly as the ELF entry point does not get the ABI call-site adjustment.
+ * Keep this tiny entry shim in C-free assembly so SSE instructions emitted in
+ * test_socket_api() always see the alignment promised by the x86_64 ABI. */
+__asm__(
+    ".text\n"
+    ".globl _start\n"
+    ".type _start, @function\n"
+    "_start:\n"
+    "    andq $-16, %rsp\n"
+    "    call test_entry\n"
+    "    ud2\n"
+    ".size _start, .-_start\n"
+    ".section .note.GNU-stack,\"\",@progbits\n"
+    ".previous\n");

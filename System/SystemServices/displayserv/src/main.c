@@ -49,10 +49,12 @@ int main(int argc, char **argv, char **envp)
     const char *endpoint_text = DEFAULT_ENDPOINT;
     const char *backend_text = DEFAULT_BACKEND;
     const char *device_text = NULL;
+    const char *capture_text = NULL;
     const char *token_text = NULL;
     String endpoint = { NULL, 0 };
     String backend = { NULL, 0 };
     String device = { NULL, 0 };
+    String capture = { NULL, 0 };
     DisplayServiceConfig config;
     DisplayServiceHandle service = NULL;
     u8 token[32];
@@ -68,6 +70,8 @@ int main(int argc, char **argv, char **envp)
             backend_text = value;
         } else if (option_value(argv[index], "--device", &value)) {
             device_text = value;
+        } else if (option_value(argv[index], "--capture", &value)) {
+            capture_text = value;
         } else if (option_value(argv[index], "--presenter-token", &value)) {
             token_text = value;
         } else {
@@ -80,11 +84,15 @@ int main(int argc, char **argv, char **envp)
     if (result == CORE_OK && device_text != NULL) {
         result = string_from_c_str(device_text, &device);
     }
+    if (result == CORE_OK && capture_text != NULL) {
+        result = string_from_c_str(capture_text, &capture);
+    }
     if (result != CORE_OK) goto initialization_failed;
 
     config.endpoint = &endpoint;
     config.backend_name = &backend;
     config.device_path = device_text == NULL ? NULL : &device;
+    config.capture_path = capture_text == NULL ? NULL : &capture;
     config.presenter_token = token;
     result = display_service_create_config(&config, &service);
     if (result != CORE_OK) goto initialization_failed;
@@ -93,12 +101,14 @@ int main(int argc, char **argv, char **envp)
     }
     (void)display_service_close(&service);
     (void)string_destroy(&device);
+    (void)string_destroy(&capture);
     (void)string_destroy(&backend);
     (void)string_destroy(&endpoint);
     return PROCESS_EXIT_FAILURE;
 
 initialization_failed:
     (void)string_destroy(&device);
+    (void)string_destroy(&capture);
     (void)string_destroy(&backend);
     (void)string_destroy(&endpoint);
     return PROCESS_EXIT_INITIALIZATION_FAILED;

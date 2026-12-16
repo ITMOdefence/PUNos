@@ -24,6 +24,7 @@ static void test_software_display(void)
     EXPECT(1, string_from_c_str("software", &backend_name) == CORE_OK);
     config.backend_name = &backend_name;
     config.device_path = NULL;
+    config.capture_path = NULL;
     EXPECT(2, display_backend_open(&config, &backend) == CORE_OK);
     EXPECT(3, display_backend_get_fd(backend, &event_fd) == CORE_OK &&
               event_fd >= 0);

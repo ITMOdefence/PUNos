@@ -90,7 +90,26 @@
       "critical": false,
       "restart": "restart",
       "terminates_on_sigterm": true
+    },
+    {
+      "service_id": "shell",
+      "executable": "/punos/bin/shell",
+      "arguments": [],
+      "environment": [],
+      "enabled": true,
+      "critical": false,
+      "restart": "restart",
+      "terminates_on_sigterm": true
     }
   ],
-  "native_apps": []
+  "native_apps": [
+    {
+      "application_id": "hello-ui",
+      "executable": "/punos/bin/guidemo"
+    },
+    {
+      "application_id": "system-panel",
+      "executable": "/punos/bin/system-panel"
+    }
+  ]
 }

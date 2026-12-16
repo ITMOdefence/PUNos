@@ -21,7 +21,7 @@ upstream-ядра Linux** (6.12.111 LTS, x86_64) и запускаемая в QE
 | CRT | `_start`, настройка TLS, вызов `main()` и выход | Готово |
 | Boot | `/init` (PID 1) и воспроизводимый initramfs | Готово |
 | System Libs | `libcore`, `libmath`, `libmem`, `libstr`, `libfile`, `libtime`, `libprocess`, `libthread`, `libsync`, `libeventloop`, `libinputdevice`, `libv4l2` | Готово |
-| Special Libs | IPC, журналы, камера, устройства ввода, дисплей | IPC, журналы, камера и устройства ввода готовы; дисплей — спецификация |
+| Special Libs | IPC, журналы, камера, устройства ввода, дисплей | IPC, журналы, камера, устройства ввода и дисплей готовы |
 | System Services | `initserv`, `logserv`, `appserv`, `IOserv`, `camserv`, `locationserv`, UI-серверы | initserv, logserv и appserv реализованы и включены в образ; остальные — спецификации |
 | Application Layer | `appframework`, `uilib` | Спецификации |
 

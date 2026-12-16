@@ -1,3 +1,20 @@
 {
-  "applications": []
+  "applications": [
+    {
+      "application_id": "hello-ui",
+      "display_name": "PUNos UI demo",
+      "executable": "/punos/bin/guidemo",
+      "default_arguments": [],
+      "environment": [],
+      "terminates_on_sigterm": true
+    },
+    {
+      "application_id": "system-panel",
+      "display_name": "PUNos System Panel",
+      "executable": "/punos/bin/system-panel",
+      "default_arguments": [],
+      "environment": [],
+      "terminates_on_sigterm": true
+    }
+  ]
 }
